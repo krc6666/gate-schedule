@@ -1,6 +1,17 @@
 import { html, needsRedWarning, type State, type Plan, type Schedule, type DisplayPreferences } from "./workbench-model";
 import { flightHeader } from "./schedule-layout";
 
+const controlIcon = (name: "minus" | "plus" | "reset" | "zoomIn" | "zoomOut") => {
+  const path: Record<typeof name, string> = {
+    minus: '<path d="M5 12h14"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    reset: '<path d="M3 12a9 9 0 1 0 2.64-6.36L3 8m0-5v5h5"/>',
+    zoomIn: '<circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5m-10-13v6m-3-3h6"/>',
+    zoomOut: '<circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5m-13-10h6"/>',
+  };
+  return `<svg viewBox="0 0 24 24" aria-hidden="true">${path[name]}</svg>`;
+};
+
 function previousBoard(previous: Plan): string {
   const schedule = previous.formalSchedule!;
   const day = previous.formalDay;
@@ -34,23 +45,34 @@ export function scheduleExtras(state: State, p: Plan, schedule: Schedule | null)
   const rows = (schedule.memberFlights ?? []).map(member =>
     `<tr><th><button class="issue-jump" data-highlight-person="${html(member.memberId)}">${html(member.memberName)}</button></th><td>${member.count}</td><td>${html(member.flightNos.join("、") || "尚无安排")}</td></tr>`
   );
-  return `<div class="sheet-zoom"><label>表格大小 <input id="schedule-zoom" type="range" min="70" max="140" step="10" value="100" /></label><output id="zoom-value">100%</output><button id="reset-zoom">还原</button></div><section id="people-overview" class="wb-card"><h3 class="schedule-panel-heading">人员安排概览（${schedule.members.length}人）</h3><p class="text-muted">同一航班只统计一次；点击姓名定位原班表。</p><div class="wb-scroll"><table class="wb-table"><thead><tr><th>姓名</th><th>航班数</th><th>参与航班</th></tr></thead><tbody>${rows.join("")}</tbody></table></div></section>${previousComparison(previous)}`;
+  return `<details id="schedule-display-settings" class="sheet-zoom"><summary class="btn btn-sm btn-outline-secondary">显示</summary><div class="schedule-display-menu"><div class="schedule-size-control" role="group" aria-label="表格缩放"><span>表格缩放</span><button type="button" data-display-adjust="zoom:-10" title="缩小排班表" aria-label="缩小排班表">${controlIcon("zoomOut")}</button><output data-display-value="zoom" aria-label="当前表格比例">100%</output><button type="button" data-display-adjust="zoom:reset" title="恢复表格大小100%" aria-label="恢复表格大小100%">${controlIcon("reset")}</button><button type="button" data-display-adjust="zoom:+10" title="放大排班表" aria-label="放大排班表">${controlIcon("zoomIn")}</button></div><div class="schedule-size-control" role="group" aria-label="格内字体"><span>格内字体</span><button type="button" data-display-adjust="cellSize:-10" title="缩小格内字体" aria-label="缩小格内字体">${controlIcon("minus")}</button><output data-display-value="cellSize" aria-label="当前格内字体比例">100%</output><button type="button" data-display-adjust="cellSize:reset" title="恢复格内字体100%" aria-label="恢复格内字体100%">${controlIcon("reset")}</button><button type="button" data-display-adjust="cellSize:+10" title="放大格内字体" aria-label="放大格内字体">${controlIcon("plus")}</button></div></div></details><section id="people-overview" class="wb-card"><h3 class="schedule-panel-heading">人员安排概览（${schedule.members.length}人）</h3><p class="text-muted">同一航班只统计一次；点击姓名定位原班表。</p><div class="wb-scroll"><table class="wb-table"><thead><tr><th>姓名</th><th>航班数</th><th>参与航班</th></tr></thead><tbody>${rows.join("")}</tbody></table></div></section>${previousComparison(previous)}`;
 }
 export function bindScheduleExtras(root: HTMLElement, preferences: DisplayPreferences, save: (preferences: DisplayPreferences) => void): void {
   const zoomControl = root.querySelector(".sheet-zoom");
   const toolbar = root.querySelector(".toolbar-meta");
   if (zoomControl && toolbar) toolbar.append(zoomControl);
-  const slider = root.querySelector<HTMLInputElement>("#schedule-zoom");
-  if (!slider) return;
-  const apply = (value: number) => {
-    const zoom = Math.min(140, Math.max(70, Number.isFinite(value) ? value : 100));
-    slider.value = String(zoom); root.querySelector("#zoom-value")!.textContent = `${zoom}%`;
+  const details = root.querySelector<HTMLDetailsElement>("#schedule-display-settings");
+  if (!details) return;
+  const apply = (value: DisplayPreferences) => {
+    const zoom = Math.min(140, Math.max(70, value.zoom));
+    const cellSize = Math.min(130, Math.max(80, value.cellSize ?? 100));
+    details.querySelector('[data-display-value="zoom"]')!.textContent = `${zoom}%`;
+    details.querySelector('[data-display-value="cellSize"]')!.textContent = `${cellSize}%`;
     const table = root.querySelector<HTMLElement>("[data-zoom-sheet] table");
-    if (table) { table.style.setProperty("font-size", `${zoom}%`); table.style.setProperty("zoom", String(zoom / 100)); }
+    if (table) { table.style.setProperty("zoom", String(zoom / 100)); table.style.setProperty("--schedule-cell-font-scale", String(cellSize / 100)); }
+    details.querySelector<HTMLButtonElement>('[data-display-adjust="zoom:-10"]')!.disabled = zoom <= 70;
+    details.querySelector<HTMLButtonElement>('[data-display-adjust="zoom:+10"]')!.disabled = zoom >= 140;
+    details.querySelector<HTMLButtonElement>('[data-display-adjust="cellSize:-10"]')!.disabled = cellSize <= 80;
+    details.querySelector<HTMLButtonElement>('[data-display-adjust="cellSize:+10"]')!.disabled = cellSize >= 130;
   };
-  apply(preferences.zoom); slider.oninput = () => apply(Number(slider.value));
-  slider.onchange = () => save({ ...preferences, zoom: Number(slider.value) });
-  root.querySelector<HTMLButtonElement>("#reset-zoom")!.onclick = () => { apply(100); save({ ...preferences, zoom: 100 }); };
+  apply(preferences);
+  details.querySelectorAll<HTMLButtonElement>("[data-display-adjust]").forEach(button => button.onclick = () => {
+    const [key, action] = button.dataset.displayAdjust!.split(":") as ["zoom" | "cellSize", string];
+    const current = key === "zoom" ? preferences.zoom : preferences.cellSize ?? 100;
+    const nextValue = action === "reset" ? 100 : current + Number(action);
+    const next = { ...preferences, [key]: Math.min(key === "zoom" ? 140 : 130, Math.max(key === "zoom" ? 70 : 80, nextValue)) };
+    apply(next); save(next);
+  });
   root.querySelectorAll<HTMLButtonElement>("[data-highlight-person]").forEach(b=>b.onclick=()=>{
     root.querySelectorAll(".person-focused").forEach(el=>el.classList.remove("person-focused"));
     const cells=[...root.querySelectorAll<HTMLElement>(".wb-matrix [data-drag-member]")].filter(el=>el.dataset.dragMember===b.dataset.highlightPerson).map(el=>el.closest("td")!);

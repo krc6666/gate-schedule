@@ -1,6 +1,7 @@
 import type { Day, Plan, State } from "./workbench-model";
+import { roleTimingPayload, type RoleTimingDraft } from './role-timing-draft';
 
-type Setting = "workRules" | "configuration" | "balanceSettings" | "teamLeaderSettings" | "halfRestSettings" | "relaxedShiftSettings" | "handoffPreferences" | "dutyRoster";
+type Setting = "dedicatedSupportThreshold" | "workRules" | "configuration" | "balanceSettings" | "teamLeaderSettings" | "halfRestSettings" | "relaxedShiftSettings" | "handoffPreferences" | "dutyRoster";
 type DraftSettings = Partial<Pick<State, Setting>>;
 type CommandEffect = { followPlan?: boolean; resetDay?: boolean; clearAll?: boolean; saved?: Setting; rulesSaved?: boolean; closeDialog?: boolean; schedule?: boolean };
 type EditAdapter = {
@@ -10,6 +11,7 @@ type EditAdapter = {
   confirmDayChange: () => boolean;
   saveCells: () => Promise<boolean>;
   changed: () => void;
+  reportError?: (message: string) => void;
 };
 
 // This is the single owner of command effects on pending edits. Display notices
@@ -53,13 +55,14 @@ export class WorkbenchEdits {
   dayDirty = false;
   rotation: { enabled: boolean; minutes: number } | null = null;
   readonly cells = new Map<string, string>();
+  readonly roleTimings: RoleTimingDraft = new Map();
   private pending: ((answer: boolean) => void) | null = null;
   private saving = false;
 
   constructor(private readonly adapter: EditAdapter) {}
 
   get hasSettings(): boolean { return Object.keys(this.settings).length > 0; }
-  get hasChanges(): boolean { return this.dayDirty || this.hasSettings || this.cells.size > 0; }
+  get hasChanges(): boolean { return this.dayDirty || this.hasSettings || this.cells.size > 0 || this.roleTimings.size > 0; }
   get confirming(): boolean { return this.pending !== null; }
 
   resetDay(plan: Plan | null): void {
@@ -71,11 +74,23 @@ export class WorkbenchEdits {
   discard(plan = this.adapter.context().plan): void {
     this.settings = {};
     this.cells.clear();
+    this.roleTimings.clear();
     this.resetDay(plan);
   }
 
   committed(action: string, plan: Plan | null): CommandEffect {
     const effect = commandEffects[action] ?? {};
+    if (action === 'save-role-timings') {
+      this.roleTimings.clear();
+      const configuration=this.settings.configuration;
+      if (configuration) {
+        const saved=this.adapter.context().state.configuration;
+        for (const role of configuration.roleConfigs) {
+          const current=saved.roleConfigs.find(item=>item.roleName===role.roleName);
+          if (current) role.relativeTiming=current.relativeTiming ?? null;
+        }
+      }
+    }
     if (effect.clearAll) this.discard(plan);
     else {
       if (effect.rulesSaved) {
@@ -92,7 +107,7 @@ export class WorkbenchEdits {
   async beforeContinue(autoSaveCells = false): Promise<boolean> {
     if (this.pending || this.saving) return false;
     if (!this.hasChanges) return true;
-    if (autoSaveCells && !this.dayDirty && !this.hasSettings) return this.save();
+    if (autoSaveCells && !this.dayDirty && !this.hasSettings && !this.roleTimings.size) return this.save();
     return new Promise(resolve => { this.pending = resolve; this.adapter.changed(); });
   }
 
@@ -106,10 +121,17 @@ export class WorkbenchEdits {
     resolve(choice !== "stay");
   }
 
-  async save(scope: "all" | "rules" | "day" = "all"): Promise<boolean> {
+  async save(scope: "all" | "rules" | "day" | "timings" = "all"): Promise<boolean> {
     if (this.saving) return false;
     this.saving = true;
     try {
+      if (this.roleTimings.size && (scope === 'all' || scope === 'timings')) {
+        let payload;
+        try { payload=roleTimingPayload(this.roleTimings); }
+        catch (error) { this.adapter.reportError?.(error instanceof Error ? error.message : String(error)); return false; }
+        if (!await this.adapter.execute('save-role-timings',payload)) return false;
+      }
+      if (scope === 'timings') return true;
       const { state, plan } = this.adapter.context();
       const hasRules = Object.keys(this.settings).some(key => key !== "dutyRoster");
       const saveRules = scope === "rules" || scope === "all" && hasRules;
@@ -127,6 +149,7 @@ export class WorkbenchEdits {
           const settings = { ...state, ...this.settings };
           if (!await this.adapter.execute("save-rules", {
             configuration: settings.configuration,
+            dedicatedSupportThreshold: settings.dedicatedSupportThreshold,
             balanceSettings: settings.balanceSettings,
             teamLeaderSettings: settings.teamLeaderSettings,
             halfRestSettings: settings.halfRestSettings,

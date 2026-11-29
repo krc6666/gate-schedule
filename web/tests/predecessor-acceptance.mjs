@@ -6,6 +6,7 @@ import {writeFile} from 'node:fs/promises';
 // Real dev.py worker and browser controls; isolated simulated cloud documents.
 export async function predecessorAcceptance({evaluate,click,value,until,ready,save,login,released,call,repo}){
   const state=()=>evaluate("fetch('/api/groups/A/workspace').then(r=>r.json())");
+  const blank=await evaluate("fetch('/api/groups/A/workspace/backup').then(r=>r.json())");
   const command=async(action,payload={},planId)=>{
     const s=await state();
     const response=await evaluate(`fetch('/api/groups/A/workspace/command',{method:'POST',headers:{'Content-Type':'application/json','X-Gate-Rule-Schema':'flight-role-v2'},body:JSON.stringify(${JSON.stringify({expectedRevision:s.revision,action,payload,planId})})}).then(async r=>({status:r.status,value:await r.json()}))`);
@@ -24,6 +25,11 @@ export async function predecessorAcceptance({evaluate,click,value,until,ready,sa
     await evaluate('window.alerts=[];window.alert=m=>window.alerts.push(m);window.confirm=()=>true');
   };
   const safeClick=async selector=>{await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw Error('找不到接续控件');for(let p=e.tagName==='SUMMARY'?e.parentElement.parentElement:e.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;e.click()})()`)};
+  const mouseClick=async selector=>{
+    const point=await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e?.checkVisibility())throw Error('接续控件不可见');e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
+  };
   await reload();await click('[data-view=rules]');
   assert.equal(await evaluate('document.querySelectorAll("#add-flow-chain,[data-flow-mode]").length'),0);
   assert.equal(await evaluate('document.querySelectorAll(".flow-predecessor,[data-flow-predecessor],[data-flow-predecessor-scope]").length'),0,'没有单独前序表单');
@@ -37,6 +43,10 @@ export async function predecessorAcceptance({evaluate,click,value,until,ready,sa
     assert.deepEqual(await evaluate(`Array.from(document.querySelector('${card}').querySelectorAll('[data-flow-source]')).map(e=>e.value)`),['大件1','接机1','秩序维护']);
     assert.match(await evaluate(`document.querySelector('${card} > summary [data-rule-path]').textContent`),/大件1 → 接机1 → 秩序维护 → 登机查验/);
     assert.equal(await evaluate(`document.querySelector('${card} [data-flow-source]').getAttribute('aria-label')`),'来源岗位');
+    assert.match(await evaluate(`document.querySelector('${card} [data-flow-step-heading]').textContent`),/第1次接岗 · 大件1完成后/);
+    assert.match(await evaluate(`document.querySelector('${card} [data-flow-prepend]').textContent`),/在“大件1”之前加岗位/);
+    assert.match(await evaluate(`document.querySelector('${card} [data-flow-rule="0"] > summary').textContent`),/第2次接岗 · 接机1完成后/);
+    assert.match(await evaluate(`document.querySelector('${card} [data-flow-rule="1"] > summary').textContent`),/第3次接岗 · 秩序维护完成后/);
   };
   await assertOrder();
   assert.ok(await evaluate(`Array.from(document.querySelector('${card}').querySelectorAll('details')).every(e=>!e.open)`),'后续默认收起');
@@ -53,11 +63,15 @@ export async function predecessorAcceptance({evaluate,click,value,until,ready,sa
   await value('[data-flow-rule="0"] [data-flow-flight-scope]','same-flight');
   // Editing a nested target must not run its ancestor's target handler.
   await safeClick('[data-flow-rule="0"] [data-flow-add-target]');
+  assert.equal(await evaluate('document.querySelectorAll("[data-flow-route-root]").length'),1,'增加中间段备选仍在同一条路线');
+  assert.match(await evaluate('document.querySelector("[data-flow-rule=\\"0\\"] > summary").textContent'),/第2次接岗/);
+  assert.match(await evaluate('document.querySelector("[data-flow-rule=\\"0\\"] [data-flow-target-row=\\"1\\"] > label").textContent'),/备选1岗位/);
   await safeClick('[data-flow-rule="0"] [data-flow-target-row="1"] [data-flow-remove-target]');
   await assertOrder();
   await safeClick(card+' [data-flow-prepend]');
   assert.equal(await evaluate('document.querySelectorAll("[data-flow-route-root]").length'),1,'可继续向前增加岗位');
   assert.deepEqual(await evaluate('Array.from(document.querySelector("[data-flow-route-root=\\"3\\"]").querySelectorAll("[data-flow-source]")).slice(1).map(e=>e.value)'),['大件1','接机1','秩序维护']);
+  assert.match(await evaluate('document.querySelector("[data-flow-rule=\\"1\\"] > summary").textContent'),/第4次接岗 · 秩序维护完成后/);
   await safeClick('[data-flow-rule="3"] [data-flow-remove-rule]');
   await assertOrder();
   await safeClick('#save-rules');
@@ -71,12 +85,13 @@ export async function predecessorAcceptance({evaluate,click,value,until,ready,sa
     await call('Emulation.setDeviceMetricsOverride',{width,height:1100,deviceScaleFactor:1,mobile:false});
     await evaluate(`(()=>{const e=document.querySelector('${card}');for(let p=e;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;for(const step of e.querySelectorAll('details'))step.open=false;})()`);
     assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),'前序编辑不产生横向溢出');
+    assert.ok(await evaluate(`(()=>{const c=document.querySelector('${card}'),add=c.querySelector('[data-flow-add-target]'),pre=c.querySelector('[data-flow-prepend]'),heading=c.querySelector('[data-flow-step-heading]'),next=c.querySelector('.flow-linked-step');return pre.getBoundingClientRect().bottom<=heading.getBoundingClientRect().top&&add.getBoundingClientRect().bottom<next.getBoundingClientRect().top})()`),'按钮在对应位置');
     await evaluate(`document.querySelector('${card}').scrollIntoView({block:'start'});scrollBy(0,-170)`);
-    await writeFile(join(repo,`.tmp/handoff-tidy-${width}.png`),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
-    await safeClick('[data-flow-rule="0"] > summary');
+    await writeFile(join(repo,`.tmp/handoff-steps-${width}.png`),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+    await mouseClick(card+' [data-flow-continue="0"]');
     assert.ok(await evaluate('document.querySelector("[data-flow-rule=\\"0\\"]").open'),'实际展开后续编辑');
     assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),'展开后续也无溢出');
-    await writeFile(join(repo,`.tmp/handoff-tidy-expanded-${width}.png`),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+    await writeFile(join(repo,`.tmp/handoff-steps-expanded-${width}.png`),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
   }
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false});
   await reload();await click('[data-view=rules]');
@@ -152,5 +167,36 @@ export async function predecessorAcceptance({evaluate,click,value,until,ready,sa
   await safeClick(exception+' [data-flow-remove-rule]');await safeClick('#save-rules');
   await until(async()=>(await state()).handoffPreferences.length===original.length,'删除特例恢复通用');
   assert.deepEqual((await state()).handoffPreferences,original);await save();
+  // The same shared continuation occurs at different depths in two alternative paths.
+  const branched=structuredClone(original);
+  branched[2].boardingRoles=['接机1','登机查验'];branched[2].targetFlightScopes={'接机1':'same-flight','登机查验':'same-flight'};
+  await command('save-handoff-preferences',{preferences:branched});await reload();await click('[data-view=rules]');
+  await safeClick(card+' > summary');
+  const branchButton=card+' [data-flow-target-row="1"] [data-flow-continue]';
+  const branchId=await evaluate(`document.querySelector('${branchButton}').dataset.flowNextCard`);
+  assert.ok(branchId.endsWith('/in-2-1'));
+  await mouseClick(branchButton);
+  assert.equal(await evaluate(`document.getElementById(${JSON.stringify(branchId)}).open`),true);
+  assert.match(await evaluate(`document.getElementById(${JSON.stringify(branchId)}).querySelector('summary').textContent`),/第2次接岗 · 登机查验完成后/);
+  const deepId=branchId.replace('/in-2-1','/in-2-0-1');
+  assert.match(await evaluate(`document.getElementById(${JSON.stringify(deepId)}).querySelector('summary').textContent`),/第3次接岗 · 登机查验完成后/);
+  assert.equal(await evaluate(`document.getElementById(${JSON.stringify(deepId)}).open`),false,'点击备选后续不误开另一条共享路径');
+  await mouseClick(`[id="${branchId}"] [data-flow-add-target]`);
+  assert.equal(await evaluate(`document.getElementById(${JSON.stringify(branchId)}).open`),true,'编辑重绘保留所选路径');
+  assert.equal(await evaluate(`document.getElementById(${JSON.stringify(deepId)}).open`),false);
+  assert.equal(await evaluate(`document.querySelectorAll('[data-flow-rule="1"] [data-flow-target-row="1"]').length`),2,'共享设置两处同步');
+  await safeClick(`[id="${branchId}"] [data-flow-target-row="1"] [data-flow-remove-target]`);
+  await safeClick('#save-rules');await until(async()=>JSON.stringify((await state()).handoffPreferences)===JSON.stringify(branched),'共享分支保存');
+  await command('save-handoff-preferences',{preferences:original});await reload();
+  const bytes=await evaluate(`fetch('/api/groups/A/workspace/configuration/export/${pid}').then(r=>r.arrayBuffer()).then(b=>btoa(Array.from(new Uint8Array(b),c=>String.fromCharCode(c)).join('')))`);
+  const groupsRevision=await evaluate("fetch('/api/groups/A/workspace/backup').then(r=>r.json()).then(s=>s.revision)");
+  const restored=await evaluate(`fetch('/api/groups/A/workspace/restore?expectedRevision=${(await state()).revision}&expectedGroupsRevision=${groupsRevision}',{method:'POST',body:JSON.stringify(${JSON.stringify(blank)})}).then(r=>r.status)`);
+  assert.equal(restored,200);assert.equal(Object.keys((await state()).plans).length,0);
+  const migrated=await evaluate(`fetch('/api/groups/A/workspace/configuration/preview',{method:'POST',body:Uint8Array.from(atob(${JSON.stringify(bytes)}),c=>c.charCodeAt(0))}).then(r=>r.json())`);
+  await command('import-complete-configuration',migrated.payload);await reload();await click('[data-view=rules]');await safeClick(card+' > summary');
+  assert.deepEqual((await state()).handoffPreferences,original);assert.deepEqual((await state()).plans[pid].adopted,formal);
+  assert.match(await evaluate(`document.querySelector('${card} [data-flow-rule="1"] > summary').textContent`),/第3次接岗 · 登机查验完成后/);
+  p=await solve();assert.ok(!p.issues.some(i=>i.code==='forbidden_handoff'),'迁移后实际排班仍遵守禁止规则');
+  assert.deepEqual((await state()).plans[pid].adopted,formal);
   console.log('Ordered insertion passed: new first source, same card with all downstream steps, nested edit isolation, save/reopen, four jobs, Excel/cloud/formal preservation and prohibition.');
 }

@@ -76,7 +76,8 @@ def arrival_configuration():
     from tests.test_coverage_priorities import shortage_handoff_configuration
     data=shortage_handoff_configuration()
     day=data['day'];day['roleNames']=['接机1','接机2']
-    day['roleConfigs']=[dict(roleName=r,requiredCount=1,workMode='arrival',concurrent=True) for r in day['roleNames']]
+    day['roleConfigs']=[dict(roleName=r,requiredCount=1,workMode='arrival',concurrent=True,
+        relativeTiming={'anchor':'arrival','offsetMinutes':0,'durationMinutes':20}) for r in day['roleNames']]
     day['roster']=['甲','乙']
     day['memberConfigs']=[dict(memberName=n,eligibleRoleNames=day['roleNames']) for n in day['roster']]
     day['memberAvailability']=[dict(memberName=n,participating=True) for n in day['roster']]

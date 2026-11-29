@@ -75,7 +75,7 @@ class BaggageWindowTests(unittest.TestCase):
     def test_tolerance_excel_restart_actual_use_legacy_import_and_formal_protection(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()/'.tmp') as folder:
             source=Workbench(Path(folder)/'source.db');day=baggage_day()
-            state=source.execute(0,'import-complete-configuration',dict(day=day,workRules=day['workRules'],rotationMinutes=60,rotationEnabled=True))
+            state=source.execute(0,'import-complete-configuration',dict(day=day,peopleTeamLeaders={'甲':False,'乙':True,'丙':True},workRules=day['workRules'],rotationMinutes=60,rotationEnabled=True))
             for role in state['configuration']['roleConfigs']:
                 if role['roleName']!='大件行李拦截':state=source.execute(state['revision'],'save-role',{**role,'requiredCount':0})
             pid=state['selectedPlanId'];state=source.execute(state['revision'],'solve',{},pid)
@@ -108,7 +108,7 @@ class BaggageWindowTests(unittest.TestCase):
             state=edited.execute(state['revision'],'solve',{},state['selectedPlanId'])
             self.assertEqual(2,state['plans'][state['selectedPlanId']]['baggageCoverage']['requiredPeople'])
             # Old five-column Excel preserves an existing tolerance; empty targets keep the old algorithm.
-            book=load_workbook(BytesIO(content));book['大件保障规则'].delete_cols(6,3)
+            book=load_workbook(BytesIO(content));book['大件保障规则'].delete_cols(6,4)
             out=BytesIO();book.save(out);book.close();legacy=import_complete_configuration(out.getvalue())
             self.assertNotIn('remainderToleranceMinutes',legacy['workRules']['baggageWindow'])
             state=target.snapshot();state=target.execute(state['revision'],'import-complete-configuration',legacy)
@@ -134,7 +134,7 @@ class BaggageWindowTests(unittest.TestCase):
             day['cells'].append(dict(id='arrival',flightId='B',flightNo='KE0166',roleName='接机1',rawValue='',internalNames=[],externalLabels=[],semantics='empty',fixedMemberNames=[]))
             day['cells'].append(dict(id='unused-arrival',flightId='A',flightNo='CX937',roleName='接机1',rawValue='',internalNames=[],externalLabels=[],semantics='empty',fixedMemberNames=[],requiredCountOverride=0))
             day['flowPreferences']=[dict(flightNo='*',arrivalRole='大件行李拦截',boardingRoles=['接机1'],enabled=True,ordered=True)]
-            state=wb.execute(0,'import-complete-configuration',dict(day=day,workRules=day['workRules'],handoffPreferences=day['flowPreferences'],rotationMinutes=60,rotationEnabled=True))
+            state=wb.execute(0,'import-complete-configuration',dict(day=day,peopleTeamLeaders={'甲':False,'乙':True,'丙':True},workRules=day['workRules'],handoffPreferences=day['flowPreferences'],rotationMinutes=60,rotationEnabled=True))
             for role in state['configuration']['roleConfigs']:
                 if role['roleName'] not in day['roleNames']:state=wb.execute(state['revision'],'save-role',{**role,'requiredCount':0})
             pid=state['selectedPlanId'];state=wb.execute(state['revision'],'solve',{},pid)
@@ -275,7 +275,7 @@ class BaggageWindowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=Path.cwd()/'.tmp') as folder:
             wb=Workbench(Path(folder)/'source.db');day=baggage_day()
             day['workRules']['baggageWindow']['remainderToleranceMinutes']=15
-            state=wb.execute(0,'import-complete-configuration',dict(day=day,workRules=day['workRules'],rotationMinutes=60,rotationEnabled=True))
+            state=wb.execute(0,'import-complete-configuration',dict(day=day,peopleTeamLeaders={'甲':False,'乙':True,'丙':True},workRules=day['workRules'],rotationMinutes=60,rotationEnabled=True))
             pid=state['selectedPlanId'];day=deepcopy(state['plans'][pid]['day'])
             day.pop('workRules',None);day.pop('workRulesOverride',None)
             state=wb.execute(state['revision'],'save-input',dict(day=day),pid)
@@ -307,7 +307,7 @@ class BaggageWindowTests(unittest.TestCase):
     def test_rule_save_export_old_import_empty_import_restart_and_actual_use(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()/'.tmp') as folder:
             wb=Workbench(Path(folder)/'source.db');day=baggage_day()
-            s=wb.execute(0,'import-complete-configuration',dict(day=day,workRules=day['workRules'],rotationMinutes=60,rotationEnabled=True))
+            s=wb.execute(0,'import-complete-configuration',dict(day=day,peopleTeamLeaders={'甲':False,'乙':True,'丙':True},workRules=day['workRules'],rotationMinutes=60,rotationEnabled=True))
             for role in s['configuration']['roleConfigs']:
                 if role['roleName']!='大件行李拦截':s=wb.execute(s['revision'],'save-role',{**role,'requiredCount':0})
             pid=s['selectedPlanId'];s=wb.execute(s['revision'],'solve',{},pid)

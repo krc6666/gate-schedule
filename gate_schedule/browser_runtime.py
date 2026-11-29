@@ -52,6 +52,7 @@ def validate_cloud_documents(documents):
         if isinstance(window, dict):
             window.setdefault('timeBasis', default_baggage_window()['timeBasis'])
             window.setdefault('handoffMode', default_baggage_window()['handoffMode'])
+        (state.get('displayPreferences') or {}).setdefault('cellSize', 100)
         from .flight_configuration import with_role_membership
         with_role_membership(state)
     candidate = deepcopy(root)

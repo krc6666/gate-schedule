@@ -2,7 +2,7 @@
 from copy import deepcopy
 from datetime import date
 from uuid import uuid4
-from .domain import format_minutes
+from .domain import format_minutes, validate_display_preferences
 from .excel_io import validate_complete_configuration, export_complete_configuration
 from .day_document import imported_day_from_dict
 from .io import scenario_from_dict
@@ -104,9 +104,14 @@ def _apply_configuration(state, payload):
     existing.update(incoming_roles)
     config["roleConfigs"] = list(existing.values())
     config.update(rotationEnabled=data["rotationEnabled"], rotationMinutes=data["rotationMinutes"], transitionMinutes=day["transitionMinutes"])
-    for key in ("handoffPreferences", "displayPreferences", "workRules"):
+    for key in ("handoffPreferences", "displayPreferences", "workRules", "supportMode", "dedicatedSupportThreshold"):
         if key in data:
             incoming = deepcopy(data[key])
+            if key == "displayPreferences":
+                if "cellSize" not in payload.get(key, {}):
+                    incoming["cellSize"] = state["displayPreferences"]["cellSize"]
+                incoming = validate_display_preferences(incoming)
+                data[key] = deepcopy(incoming)
             if key == 'handoffPreferences':
                 rule_key=lambda r:(r['flightNo'],r.get('mode','priority'),r.get('id',r['arrivalRole']))
                 previous={rule_key(r):r for r in state['handoffPreferences']}
@@ -133,6 +138,8 @@ def _apply_configuration(state, payload):
                     window['timeBasis'] = (previous_window or {}).get('timeBasis', 'flight-window')
                 if window is not None and 'handoffMode' not in window:
                     window['handoffMode'] = (previous_window or {}).get('handoffMode', 'flexible')
+                if window is not None and 'twoPersonSecondRole' not in window and 'twoPersonSecondRole' in (previous_window or {}):
+                    window['twoPersonSecondRole'] = previous_window['twoPersonSecondRole']
                 if (window is not None and previous_window is not None
                         and 'remainderToleranceMinutes' not in window
                         and 'remainderToleranceMinutes' in previous_window):
@@ -189,6 +196,8 @@ def _apply_configuration(state, payload):
                 previous = previous_roles.get(role['roleName'], {})
                 if 'exclusiveSameFlight' not in role and 'exclusiveSameFlight' in previous:
                     role['exclusiveSameFlight'] = previous['exclusiveSameFlight']
+                if 'supportRole' not in role and 'supportRole' in previous:
+                    role['supportRole'] = previous['supportRole']
     else:
         remember_day(state, day)
     with_role_membership(state)
@@ -200,6 +209,8 @@ def _apply_configuration(state, payload):
     plan_id = str(uuid4())
     plan = {"id": plan_id, "day": day, "inputRevision": 0, "draft": [], "adopted": None, "rotationMinutes": data["rotationMinutes"], "rotationEnabled": data["rotationEnabled"], "memberIds": {}, "preview": None, "configurationSource": data["source"], "message": "完整Excel配置已载入，当天输入已更新，可直接自动排班。归档记录保留。"}
     plan["balanceSettings"] = deepcopy(state["balanceSettings"])
+    plan['dedicatedSupportThreshold'] = state['dedicatedSupportThreshold']
+    plan['dedicatedSupportRetention'] = True
     apply_personnel_policy(plan, state)
     sync_roster(plan, state["people"], refresh=False)
     plan["rotationEnabled"] = daily_settings.get("rotationEnabled", plan["rotationEnabled"])
@@ -207,6 +218,11 @@ def _apply_configuration(state, payload):
     if 'history' in data:
         source_state = data['history']['state']
         source = source_state['plans'].get(source_state.get('selectedPlanId'))
+        if source and source['day']['serviceDate'] == day['serviceDate'] and source.get('cellNotes'):
+            labels = {c['id']: (c['flightNo'], c['roleName']) for c in source['day']['cells']}
+            targets = {(c['flightNo'], c['roleName']): c['id'] for c in day['cells']}
+            plan['cellNotes'] = {targets[labels[key]]: deepcopy(text) for key, text in source['cellNotes'].items()
+                                 if labels.get(key) in targets}
         if (source and not source['draft'] and source.get('lastEdit')
                 and source['day']['serviceDate'] == day['serviceDate']):
             # Preserve an explicitly empty current result, without treating a
@@ -329,6 +345,8 @@ def prepare_export(state, plan_id=None, service_date=None):
     payload = {"history": history, "day": day, "dayOverrides": overrides, "peopleStatus": {p["name"]: p.get("status", "正常") for p in state["people"]}, "peopleRemarks": {p["name"]: p.get("remark", "") for p in state["people"]}, "peopleActive": {p["name"]: p["active"] for p in state["people"]}, "peopleTeamLeaders": {p["name"]: p.get("teamLeader", False) for p in state["people"]}, "teamLeaderSettings": state["teamLeaderSettings"], "halfRestSettings": state["halfRestSettings"], "relaxedShiftSettings": state["relaxedShiftSettings"], "dutyRoster": state["dutyRoster"], "peopleIds": {p["name"]: p["id"] for p in state["people"]}, "balanceSettings": state["balanceSettings"], "handoffPreferences": state["handoffPreferences"], "displayPreferences": state["displayPreferences"], "flightLibrary": state["flightLibrary"], "weeklyFlightPresets": state.get("weeklyFlightPresets", {}), "rotationEnabled": config["rotationEnabled"], "rotationMinutes": config["rotationMinutes"], "source": plan.get("configurationSource", "当前最新长期配置，含当天航班与例外")}
     from .domain import empty_work_rules
     payload['workRules'] = deepcopy(state.get('workRules',empty_work_rules()))
+    payload['supportMode'] = state.get('supportMode', False)
+    payload['dedicatedSupportThreshold'] = state['dedicatedSupportThreshold']
     # A complete export explicitly writes disabled switches. Old imported files
     # may omit them, so materialize the domain values only on this export path.
     flags = {r.role_name: r.exclusive_same_flight for r in imported_day_from_dict(payload['day']).role_configs}

@@ -61,7 +61,8 @@ def prepare_replacement(plan, day, state):
     """Replace current input on its date, retaining the archived snapshot."""
     from .workspace_document import apply_personnel_policy, sync_roster
     plan.update(day=deepcopy(day), inputRevision=plan['inputRevision'] + 1, draft=[], preview=None,
-                balanceSettings=deepcopy(state['balanceSettings']))
+                balanceSettings=deepcopy(state['balanceSettings']),
+                dedicatedSupportThreshold=state['dedicatedSupportThreshold'], dedicatedSupportRetention=True)
     for key in ('undoEdit', 'lastEdit'):
         plan.pop(key, None)
     apply_personnel_policy(plan, state)
@@ -69,3 +70,6 @@ def prepare_replacement(plan, day, state):
     if 'cellDrafts' in plan:
         plan['cellDrafts'] = {k: text for k, text in plan['cellDrafts'].items()
                               if k in {c['id'] for c in day['cells']}}
+    if 'cellNotes' in plan:
+        plan['cellNotes'] = {k: text for k, text in plan['cellNotes'].items()
+                            if k in {c['id'] for c in day['cells']}}

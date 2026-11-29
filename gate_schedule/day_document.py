@@ -30,6 +30,7 @@ def imported_day_to_dict(day: ImportedDay) -> dict:
         "transitionMinutes": day.transition_minutes,
         "releasePolicy": day.release_policy,
         **({'dedicatedFlightProtection': True} if day.dedicated_flight_protection else {}),
+        **({'strictTaskIntervals': True} if day.strict_task_intervals else {}),
         **({"attendanceMode": day.attendance_mode} if day.attendance_mode != "bounded" else {}),
         "phaseHandoffs": [list(pair) for pair in day.phase_handoffs],
         "memberNames": list(imported_member_names(day)),
@@ -38,6 +39,7 @@ def imported_day_to_dict(day: ImportedDay) -> dict:
                 "memberName": entry.member_name, "participating": entry.participating,
                 "availableFrom": entry.available_from, "availableUntil": entry.available_until,
                 **({"halfRest": entry.half_rest} if entry.half_rest is not None else {}),
+                **({"workFlightNos": list(entry.work_flight_nos)} if entry.work_flight_nos is not None else {}),
             }
             for entry in day.member_availability
         ],
@@ -102,9 +104,10 @@ def imported_day_from_dict(data: dict) -> ImportedDay:
         task_handoffs=tuple(data.get('taskHandoffs', ())),
         dedicated_flight_protection=data.get('dedicatedFlightProtection', False),
         flow_preferences=tuple(data['flowPreferences']) if 'flowPreferences' in data else None,
+        strict_task_intervals=data.get('strictTaskIntervals', False),
         phase_handoffs=_phase_handoffs(data.get("phaseHandoffs", []), {f["id"] for f in data["flights"]}),
         member_availability=tuple(
-            ImportedMemberAvailability(item["memberName"], item["participating"], item.get("availableFrom"), item.get("availableUntil"), item.get("halfRest"))
+            ImportedMemberAvailability(item["memberName"], item["participating"], item.get("availableFrom"), item.get("availableUntil"), item.get("halfRest"), item.get('workFlightNos'))
             for item in data.get("memberAvailability", [])
         ),
         member_configs=tuple(

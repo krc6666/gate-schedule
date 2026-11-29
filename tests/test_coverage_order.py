@@ -88,10 +88,11 @@ class CoverageOrderTests(unittest.TestCase):
     def test_half_rest_conflict_rotation_and_shared_tasks_remain_hard(self):
         from gate_schedule.domain import Rotation
         s = scene()
-        # The preferred morning role is forbidden for a late-start member.
-        s = replace(s, flights=(replace(s.flights[0], window_end=780),),
-            members=(replace(s.members[0], half_rest='late-start'),),
-            tasks=(replace(s.tasks[0], end=660), replace(s.tasks[1], start=720, end=780)))
+        # Preferred work on an unselected flight stays forbidden.
+        later=replace(s.flights[0],id='later',flight_no='LATER',window_start=720,window_end=780)
+        s = replace(s, flights=(s.flights[0],later),
+            members=(replace(s.members[0], half_rest='selected-flights',work_flight_nos=('LATER',)),),
+            tasks=(replace(s.tasks[0], end=660), replace(s.tasks[1], flight_id='later',start=720,end=780)))
         values = solve(s, allow_partial=True).assignments
         self.assertEqual({'low1'}, {a.task_id for a in values})
         self.assertFalse(warnings(s, values))

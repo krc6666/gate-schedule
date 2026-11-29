@@ -217,7 +217,7 @@ class WorkbenchCandidateAvailabilityTests(unittest.TestCase):
         self.assertEqual(before, self.workbench.backup())
         state = self.command("edit-cell", {"cellId": "登机主验", "text": "甲"}, plan_id)
         options = {c["name"]: c for c in self.workbench.candidates(plan_id, "imported-登机核验")}
-        self.assertEqual((False, "blocked"), (options["甲"]["available"], options["甲"]["status"]))
+        self.assertEqual((True, "continuation"), (options["甲"]["available"], options["甲"]["status"]))
         self.assertTrue(all(c["revision"] == state["revision"] for c in options.values()))
         restarted = Workbench(self.path)
         self.assertEqual(options, {c["name"]: c for c in restarted.candidates(plan_id, "imported-登机核验")})

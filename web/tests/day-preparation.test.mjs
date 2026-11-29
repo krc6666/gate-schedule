@@ -6,6 +6,21 @@ import { fileURLToPath } from 'node:url';
 const bundle = await build({entryPoints:[fileURLToPath(new URL('../src/day-preparation.ts', import.meta.url))], bundle:true, write:false, format:'esm', target:'es2022'});
 const { startPreparation, loadPreparationConfiguration, useDayPreparationConfiguration, setPreparationRequiredCounts, applyWeeklyFlights, copyPreparationAttendance, confirmPreparation } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
+test('支援模式在两个准备窗口沿用统一配置，切换和重新载入配置不提前保存',()=>{
+  for(const mode of ['archive','reschedule']) {
+    const {day,state}=fixture();state.supportMode=true;
+    const before=structuredClone({day,state});
+    const p=startPreparation(day,state,mode);
+    assert.equal(p.supportMode,true);
+    p.supportMode=false;
+    loadPreparationConfiguration(p,state);
+    assert.equal(p.supportMode,false);
+    assert.deepEqual({day,state},before);
+    delete state.supportMode;
+    assert.equal(startPreparation(day,state,mode).supportMode,false);
+  }
+});
+
 test('修改长期航班时间后普通重排默认联动；取消不改当天或归档',()=>{
   const {day,state}=fixture();
   state.flightLibrary[0].windowStart='17:25';state.flightLibrary[0].windowEnd='18:25';
@@ -71,7 +86,7 @@ function fixture() {
     serviceDate:'2026-11-05',title:'原班表',roster:['甲'],roleNames:['接机'],
     roleConfigs:[{roleName:'接机',requiredCount:1,workMode:'continuous',concurrent:false}],
     memberConfigs:[{memberName:'甲',eligibleRoleNames:[]}],
-    memberAvailability:[{memberName:'甲',participating:true,availableFrom:'09:00',availableUntil:'12:00',halfRest:'early-finish'}],
+    memberAvailability:[{memberName:'甲',participating:true,availableFrom:'09:00',availableUntil:'12:00',halfRest:null}],
     flights:[{id:'f',flightNo:'CX937',windowStart:'10:00',windowEnd:'11:00'}],
     cells:[{id:'c',flightId:'f',flightNo:'CX937',roleName:'接机',rawValue:'甲',internalNames:['甲'],externalLabels:['外援'],semantics:'internal',fixedMemberNames:['甲'],requiredCountOverride:1,workModeOverride:'timed',workStart:'10:10',workEnd:'10:30'}],
     phaseHandoffs:[['f','f']],extraOccupancies:[{id:'o',label:'支援',memberNames:['甲'],start:'09:00',end:'10:00'}],remarks:[{rawText:'旧备注',kind:'note'}],remarksReviewed:false,transitionMinutes:5,
@@ -204,6 +219,39 @@ test('复制原出勤保留原来的时段；跨日半休清除，重排半休�
   assert.deepEqual(same.day.memberAvailability,day.memberAvailability);
   archive.day.memberAvailability[0].participating=false;
   assert.deepEqual(day,saved);
+});
+
+test('可工作航班同日保留、取消隔离、新日清空；裁剪航班与周计划同步清理选择',()=>{
+  const {day,state}=fixture();
+  day.memberAvailability[0].halfRest='selected-flights';
+  day.memberAvailability[0].workFlightNos=day.flights.map(f=>f.flightNo);
+  const before=structuredClone(day);
+  const p=startPreparation(day,state,'reschedule');
+  assert.deepEqual(p.day.memberAvailability[0].workFlightNos,before.memberAvailability[0].workFlightNos);
+  p.day.memberAvailability[0].workFlightNos.push('A100');
+  const kept=confirmPreparation(p,day.serviceDate,false);
+  assert.deepEqual(kept.memberAvailability[0].workFlightNos,day.flights.map(f=>f.flightNo));
+  assert.deepEqual(day,before);
+  const next=startPreparation(day,state,'archive');
+  assert.equal(next.day.memberAvailability[0].halfRest,null);
+  assert.equal('workFlightNos' in next.day.memberAvailability[0],false);
+  copyPreparationAttendance(next,day);
+  assert.equal('workFlightNos' in next.day.memberAvailability[0],false);
+  // New selections made for the new date must survive confirmation.
+  next.day.memberAvailability[0].halfRest='selected-flights';next.day.memberAvailability[0].workFlightNos=[];
+  assert.throws(()=>confirmPreparation(next,next.day.serviceDate,false),/至少勾选/);
+  assert.deepEqual(confirmPreparation(next,next.day.serviceDate,false,[{...state.people[0],teamLeader:true}]).memberAvailability[0].workFlightNos,[]);
+  applyWeeklyFlights(p.day,state,[state.flightTemplates[1]]);
+  assert.deepEqual(p.day.memberAvailability[0].workFlightNos,['A100']);
+});
+
+test('旧时段半休只读保留，重排必须重新勾选；取消不改原日表',()=>{
+  const {day,state}=fixture();day.memberAvailability[0].halfRest='late-start';
+  const saved=structuredClone(day),p=startPreparation(day,state,'reschedule');
+  assert.throws(()=>confirmPreparation(p,day.serviceDate,false),/旧半休方式已取消.*重新勾选/);
+  assert.deepEqual(day,saved);
+  p.day.memberAvailability[0].halfRest='selected-flights';p.day.memberAvailability[0].workFlightNos=['CX937'];
+  assert.deepEqual(confirmPreparation(p,day.serviceDate,false).memberAvailability[0].workFlightNos,['CX937']);
 });
 
 test('新人与停用/非正常人员保留原预选政策，新增岗位尊重模板显式移除',()=>{

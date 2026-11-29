@@ -4,24 +4,26 @@ from time import monotonic
 
 from .cp_backend import cp_model
 
-from .domain import Assignment, Scenario, SolveResult, has_role_qualification, task_pair_conflict, validate_handoff_preferences, preferred_handoff, handoff_rank, task_flight_ids, flight_balance_members
+from .domain import Assignment, Scenario, SolveResult, task_pair_conflict, validate_handoff_preferences, preferred_handoff, handoff_rank, task_flight_ids, flight_balance_members
 from .validator import validate_scenario
-from .domain import member_available, scarce_role_groups, half_rest_period_violation, coverage_task_groups, coverage_order_weights, coverage_shortage_windows, coverage_optimization_groups
-
-
-def _eligible(scenario: Scenario, member, task) -> bool:
-    rotation = next((item for item in scenario.rotations if item.task_id == task.id), None)
-    return (
-        member_available(member) and has_role_qualification(member, task.role_id)
-        and half_rest_period_violation(member, task) is None
-        and member.available_from <= task.start
-        and (member.available_until is None or member.available_until >= task.end)
-        and (rotation is None or member.id in rotation.candidate_member_ids)
-    )
+from .domain import required_flight_members, required_selected_flights
+from .domain import eligible_task_member as _eligible
+from .domain import member_available, scarce_role_groups, half_rest_preparation_issues, coverage_task_groups, coverage_order_weights, coverage_shortage_windows, coverage_optimization_groups
 
 
 def _infeasibility_diagnostics(scenario: Scenario) -> tuple[str, ...]:
     messages = []
+    for member, flight in required_selected_flights(scenario):
+        eligible = any(flight.id in task_flight_ids(task) and _eligible(scenario, member, task) for task in scenario.tasks)
+        messages.append(f'{member.name}：勾选的{flight.flight_no}必须实际安排岗位；'
+                        + ('请核对与其他航班的冲突、固定安排及可用名额' if eligible else '当前资格、时段和岗位需求下没有可安排的岗位'))
+    required = required_flight_members(scenario)
+    if required:
+        messages.append('普通出勤人员（' + '、'.join(m.name for m in required)
+                        + '）必须每人至少安排一个实际航班；当前岗位与人员限制无法同时满足，请核对出勤、资格、航班范围和岗位需求')
+        for member in required:
+            if not any(task_flight_ids(t) and _eligible(scenario, member, t) for t in scenario.tasks):
+                messages.append(f'{member.name}：当前资格、航班范围和时段内没有可安排的航班岗位')
     for task in scenario.tasks:
         candidates = [member for member in scenario.members if _eligible(scenario, member, task)]
         if len(candidates) < task.required_count:
@@ -107,7 +109,7 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
         raise ValueError("重点岗位历史次数必须为人员与岗位对应的非负整数")
     if control:
         control.stage("检查输入与资格")
-    model_issues = validate_scenario(scenario)
+    model_issues = [*validate_scenario(scenario), *half_rest_preparation_issues(scenario)]
     if model_issues:
         return SolveResult("MODEL_INVALID", diagnostics=tuple(issue.message for issue in model_issues))
 
@@ -145,6 +147,15 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
                 variables[member.id, task.id] = model.new_bool_var(f"assign_{member.id}_{task.id}")
 
     missing_by_task = {}
+    flight_task_ids = {t.id for t in scenario.tasks if task_flight_ids(t)}
+    for member in required_flight_members(scenario):
+        flight_choices = [v for (identity, task_id), v in variables.items() if identity == member.id
+                          and task_id in flight_task_ids]
+        model.add(sum(flight_choices) >= 1)
+    for member, flight in required_selected_flights(scenario):
+        choices = [variables[member.id, task.id] for task in scenario.tasks
+                   if (member.id, task.id) in variables and flight.id in task_flight_ids(task)]
+        model.add(sum(choices) >= 1)
     coverage_groups = coverage_task_groups(scenario) if allow_partial else ()
     for task in scenario.tasks:
         candidates = [variable for (member_id, task_id), variable in variables.items() if task_id == task.id]
@@ -180,6 +191,32 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
                     pair_conflicts[key] = task_pair_conflict(scenario, first, second)
                 if pair_conflicts[key]:
                     model.add(variables[member.id, first.id] + variables[member.id, second.id] <= 1)
+
+    from .domain import dedicated_support_retention_scopes
+    for identity, sources, others in dedicated_support_retention_scopes(scenario):
+        present, staying = [], []
+        for member in scenario.members:
+            source_choices = [variables[member.id, t] for t in sources if (member.id, t) in variables]
+            if not source_choices:
+                continue
+            source = model.new_bool_var(f'dedicated_source_{identity}_{member.id}')
+            model.add_max_equality(source, source_choices)
+            present.append(source)
+            other_choices = [variables[member.id, t] for t in others if (member.id, t) in variables]
+            if not other_choices:
+                staying.append(source)
+                continue
+            other = model.new_bool_var(f'dedicated_other_{identity}_{member.id}')
+            model.add_max_equality(other, other_choices)
+            stay = model.new_bool_var(f'dedicated_stay_{identity}_{member.id}')
+            model.add(stay <= source)
+            model.add(stay + other <= 1)
+            model.add(stay >= source - other)
+            staying.append(stay)
+        # Empty source slots cannot witness a staying person. Coverage remains
+        # governed by the original dedicated-first objective and final checks.
+        for source in present:
+            model.add(sum(staying) >= source)
 
     balance_members = flight_balance_members(scenario)
     if scenario.flight_count_gap is not None and balance_members:
@@ -292,9 +329,10 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
                          for cost in _priority_costs(model, scenario, variables, previous_roles,
                                                      priority_counts, role_ids=roles))
     half_rest_costs = []
-    participation, early_end, late_end, late_count = [], [], [], []
-    end_origin = min(0, min((t.end for t in scenario.tasks), default=0))
-    end_bound = max((t.end - end_origin for t in scenario.tasks), default=0)
+    compact_gaps, compact_spans = [], []
+    ordered_flights = sorted(scenario.flights, key=lambda f: (f.window_start, f.window_end, f.flight_no))
+    flight_count = len(ordered_flights)
+    participation = []
     for member in scenario.members:
         if not member.half_rest or not member_available(member):
             continue
@@ -304,15 +342,25 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
         worked = model.new_bool_var(f'half_rest_worked_{member.id}')
         model.add_max_equality(worked, [v for _, v in choices])
         participation.append(1 - worked)
-        latest = model.new_int_var(0, end_bound, f'half_rest_end_{member.id}')
-        model.add_max_equality(latest, [(t.end - end_origin) * v for t, v in choices])
-        if member.half_rest == 'early-finish':
-            early_end.append(latest)
-        else:
-            late_end.append(end_bound - latest)
-            late_count.extend(v for _, v in choices)
-    for terms, bound in ((participation, len(participation)), (early_end, len(early_end)*end_bound),
-                         (late_end, len(late_end)*end_bound), (late_count, len(late_count))):
+        if member.half_rest == 'selected-flights':
+            used = []
+            for index, flight in enumerate(ordered_flights):
+                options = [v for t, v in choices if flight.id in task_flight_ids(t)]
+                flag = model.new_bool_var(f'half_flight_{member.id}_{index}')
+                model.add_max_equality(flag, options or [0])
+                used.append(flag)
+            if used:
+                first = model.new_int_var(0, flight_count, f'half_first_{member.id}')
+                last = model.new_int_var(0, flight_count, f'half_last_{member.id}')
+                model.add_min_equality(first, [i*v + flight_count*(1-v) for i,v in enumerate(used)])
+                model.add_max_equality(last, [(i+1)*v for i,v in enumerate(used)])
+                span = model.new_int_var(0, flight_count, f'half_span_{member.id}')
+                model.add_max_equality(span, [0, last-first])
+                compact_gaps.append(span-sum(used))
+                compact_spans.append(span)
+            continue
+    for terms, bound in ((participation, len(participation)), (compact_gaps, len(compact_gaps)*flight_count),
+                         (compact_spans, len(compact_spans)*flight_count)):
         if terms:
             half_rest_costs.append((sum(terms), bound))
     from .relaxed_shift_balance import relaxed_shift_costs

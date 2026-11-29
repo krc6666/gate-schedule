@@ -1,7 +1,8 @@
 """Generation receipts: saved configuration is distinct from an old schedule."""
 import hashlib
 import json
-from .domain import empty_work_rules, single_switch_role_settings, phase_role_config, ImportedRoleConfig
+from copy import deepcopy
+from .domain import empty_work_rules, single_switch_role_settings, phase_role_config, ImportedRoleConfig, dedicated_support_threshold
 
 
 def _digest(value):
@@ -17,10 +18,17 @@ def generation_context(state, plan):
     configuration['roleConfigs'] = [single_switch_role_settings({**r,
         'workMode':r.get('workMode',phase_role_config(ImportedRoleConfig(r['roleName'],r['requiredCount'])).work_mode),
         'exclusiveSameFlight':r.get('exclusiveSameFlight',False)}) for r in configuration['roleConfigs']]
+    library = deepcopy(state['flightLibrary'])
+    for flight in library:
+        for role in flight.get('roles', []):
+            if not role.get('supportRole', False):
+                role.pop('supportRole', None)
     facts = {
-        '航班与岗位': [sorted(state['flightLibrary'],key=lambda f:f['flightNo']), configuration],
+        '航班与岗位': [sorted(library,key=lambda f:f['flightNo']), configuration]
+            + ([{'supportMode': True}] if state.get('supportMode', False) else []),
         '人员与资质': sorted(people, key=lambda p: p['id']),
         '接续兼职': state['handoffPreferences'],
+        '专岗支援阈值': state.get('dedicatedSupportThreshold', dedicated_support_threshold()),
         '大件与岗位限制': state.get('workRules', empty_work_rules()),
         '保岗与均衡': [state['balanceSettings'], state['teamLeaderSettings'],
                       state['halfRestSettings'], {k:v for k,v in state['relaxedShiftSettings'].items() if k != 'statisticsFlightNos'}, state['dutyRoster']],

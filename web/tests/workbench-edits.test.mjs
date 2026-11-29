@@ -8,6 +8,7 @@ const { WorkbenchEdits } = await import(`data:text/javascript;base64,${Buffer.fr
 
 function fixture() {
   const state = {
+    dedicatedSupportThreshold:2,
     configuration:{rotationEnabled:true,rotationMinutes:60}, balanceSettings:{priorityEnabled:false},
     teamLeaderSettings:{lastUsed:true}, halfRestSettings:{exemptFlightCount:true},
     relaxedShiftSettings:{lateFlightNos:[]}, handoffPreferences:[], dutyRoster:{enabled:true},
@@ -23,6 +24,10 @@ function fixture() {
       if(action===rejected)return false;
       if(action==='save-rules')Object.assign(state,{...payload,handoffPreferences:payload.preferences});
       if(action==='save-duty-settings')state.dutyRoster=payload;
+      if(action==='save-role-timings')for(const row of payload.roles){
+        const role=state.configuration.roleConfigs?.find(r=>r.roleName===row.roleName);
+        if(role)role.relativeTiming=row.relativeTiming;
+      }
       edits.committed(action,plan);
       return true;
     },
@@ -31,6 +36,63 @@ function fixture() {
   edits.resetDay(plan);
   return {edits,state,plan,commands,reject:action=>{rejected=action;},validate:value=>{valid=value;},confirmations:()=>confirmations};
 }
+
+test('专岗支援阈值统一保存、失败保留草稿、旧值不覆盖新输入',async()=>{
+  const h=fixture(),e=h.edits;
+  e.settings.dedicatedSupportThreshold=4;
+  h.reject('save-rules');
+  assert.equal(await e.save('rules'),false);
+  assert.equal(e.settings.dedicatedSupportThreshold,4);
+  assert.equal(h.state.dedicatedSupportThreshold,2);
+  h.reject('');
+  assert.equal(await e.save('rules'),true);
+  assert.equal(h.commands.at(-1).payload.dedicatedSupportThreshold,4);
+  assert.equal(h.state.dedicatedSupportThreshold,4);
+  assert.equal(e.hasChanges,false);
+});
+
+test('岗位时间批量草稿：非法时段全批拒绝、失败保留、统一单次提交和离开保护',async()=>{
+  const h=fixture(),e=h.edits;
+  e.roleTimings.set('接机1',{start:'0',end:'30'});
+  e.roleTimings.set('接机2',{start:'0',end:'0'});
+  assert.equal(e.hasChanges,true);
+  assert.equal(await e.save('timings'),false);
+  assert.equal(h.commands.length,0);
+  e.roleTimings.set('接机2',{start:'5',end:'40'});
+  h.reject('save-role-timings');assert.equal(await e.save('timings'),false);
+  assert.equal(e.roleTimings.size,2);
+  h.reject('');assert.equal(await e.save('timings'),true);
+  assert.equal(e.hasChanges,false);
+  assert.equal(h.commands.at(-1).action,'save-role-timings');
+  assert.equal(h.commands.at(-1).payload.roles.length,2);
+  e.roleTimings.set('接机1',{start:'0',end:''});
+  const leaving=e.beforeContinue();assert.equal(e.confirming,true);
+  await e.resolveLeave('stay');assert.equal(await leaving,false);assert.equal(e.roleTimings.size,1);
+  const again=e.beforeContinue();await e.resolveLeave('save');assert.equal(await again,true);
+  assert.deepEqual(h.commands.at(-1).payload.roles,[{roleName:'接机1',relativeTiming:null}]);
+});
+
+test('开始默认0、结束留空整航班，混合规则草稿后续保存不覆盖岗位时间',async()=>{
+  const {edits,state,commands}=fixture();
+  state.configuration.roleConfigs=[{roleName:'接机1'},{roleName:'接机2'},{roleName:'督导'}];
+  edits.settings.configuration=structuredClone(state.configuration);
+  edits.settings.configuration.rotationEnabled=false;
+  edits.roleTimings.set('接机1',{start:'',end:'40'});
+  edits.roleTimings.set('接机2',{start:'0',end:''});
+  edits.roleTimings.set('督导',{start:'0',end:''});
+  assert.equal(await edits.save('timings'),true);
+  assert.deepEqual(commands[0].payload.roles,[
+    {roleName:'接机1',relativeTiming:{anchor:'arrival',offsetMinutes:0,durationMinutes:40}},
+    {roleName:'接机2',relativeTiming:null},{roleName:'督导',relativeTiming:null}]);
+  assert.equal(edits.hasSettings,true);
+  assert.equal(await edits.save('rules'),true);
+  assert.equal(commands[1].payload.configuration.roleConfigs[0].relativeTiming.durationMinutes,40);
+  assert.equal(commands[1].payload.configuration.rotationEnabled,false);
+  edits.roleTimings.set('接机1',{start:'0',end:''});
+  const leaving=edits.beforeContinue(true);
+  assert.equal(edits.confirming,true,'岗位时间不能跟姓名一样自动保存');
+  await edits.resolveLeave('stay');assert.equal(await leaving,false);
+});
 
 test('每种设置草稿都阻止离开，继续编辑保留、放弃后才继续', async()=>{
   const {edits,state,commands}=fixture();

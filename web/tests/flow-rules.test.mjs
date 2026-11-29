@@ -6,11 +6,48 @@ const bundle=await build({stdin:{contents:'export {handoffPreferences,bindHandof
 const {handoffPreferences,bindHandoffPreferences,templatePositions,workRulesHtml,forbiddenHandoffsHtml}=await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const state=()=>({configuration:{roleConfigs:['大件行李拦截','接机1','入境申报','自定义<&'].map(roleName=>({roleName}))},flightLibrary:[],handoffPreferences:[{flightNo:'CX*',arrivalRole:'大件行李拦截',boardingRoles:['接机1','入境申报'],enabled:true,ordered:true}]});
 
+test('连续四段按路线标次数，前插在首段之前、备选在本段目标之后',()=>{
+  const roles=['大件1','接机1','秩序维护','登机查验','入境申报','自定义<&'];
+  const s={...state(),flowRuleRoles:roles,handoffPreferences:roles.slice(0,4).map((arrivalRole,i)=>({flightNo:'*',arrivalRole,
+    boardingRoles:i<3?[roles[i+1]]:roles.slice(4),enabled:true,ordered:true,
+    targetFlightScopes:Object.fromEntries((i<3?[roles[i+1]]:roles.slice(4)).map(role=>[role,'same-flight']))}))};
+  const before=structuredClone(s),markup=handoffPreferences(s,true);
+  for(let i=0;i<4;i++)assert.match(markup,new RegExp(`第${i+1}次接岗 · ${roles[i]}完成后`));
+  assert.equal((markup.match(/data-flow-prepend /g)||[]).length,1);
+  assert.match(markup,/在“大件1”之前加岗位/);
+  assert.ok(markup.indexOf('data-flow-prepend')<markup.indexOf('data-flow-step-heading'));
+  for(let i=0;i<4;i++){
+    const part=markup.slice(markup.indexOf(`data-flow-rule="${i}"`),i<3?markup.indexOf(`data-flow-rule="${i+1}"`):undefined);
+    assert.match(part,new RegExp(`为“${roles[i]}”增加备选目标`));
+    assert.ok(part.indexOf('data-flow-add-target')>part.indexOf('data-flow-target-row'));
+    assert.ok(part.indexOf('data-flow-add-target')<part.indexOf('data-flow-remove-rule'));
+    assert.match(part,new RegExp(`设置第${i+2}次接岗`));
+  }
+  assert.match(markup,/首选岗位/);assert.match(markup,/备选1岗位/);
+  assert.doesNotMatch(markup,/第1优先目标岗位|第2优先目标岗位/);
+  assert.match(markup,/为“登机查验”增加备选目标/);
+  assert.match(markup,/自定义&lt;&amp;/);
+  assert.deepEqual(s,before,'显示次数和操作位置不得改变设置');
+});
+
+test('备选分支保留同卡后续，共享岗位按路径显示次数且按钮定位正确',()=>{
+  const s=state();s.flowRuleRoles=['甲','乙','丙','丁'];
+  s.handoffPreferences=[['甲',['乙','丙']],['乙',['丙']],['丙',['丁']]].map(([arrivalRole,boardingRoles])=>({flightNo:'*',arrivalRole,boardingRoles,enabled:true,targetFlightScopes:Object.fromEntries(boardingRoles.map(r=>[r,'same-flight']))}));
+  const before=structuredClone(s),markup=handoffPreferences(s,true);
+  assert.equal((markup.match(/data-flow-route-root=/g)||[]).length,1);
+  assert.match(markup,/第2次接岗 · 丙完成后/);assert.match(markup,/第3次接岗 · 丙完成后/);
+  assert.match(markup,/data-flow-next-card="flow-card-\*\/%E4%B8%99\/in-0-2"/);
+  const ids=[...markup.matchAll(/<details id="([^"]+)"/g)].map(m=>m[1]);
+  assert.equal(new Set(ids).size,ids.length);
+  assert.doesNotMatch(markup.match(/<summary>[\s\S]*?<\/summary>/)[0],/甲 → 乙 → 丙/,'备选不能被画成全部必做路线');
+  assert.deepEqual(s,before);
+});
+
 test('只保留原接续编辑，当前来源可添加前序沿用后续',()=>{
   const markup=handoffPreferences(state(),true);
   assert.doesNotMatch(markup,/id="add-flow-chain"|data-flow-mode|新增同人多岗组合/);
   assert.doesNotMatch(markup,/data-flow-predecessor|flow-predecessor/);
-  assert.match(markup,/在前面加岗位/);
+  assert.match(markup,/在“大件行李拦截”之前加岗位/);
   assert.match(markup,/后续.*沿用|沿用.*后续/);
 });
 test('常规接续不显示启用开关和逐条特例，底部集中明确来源与航班',()=>{
@@ -56,10 +93,10 @@ test('同名目标可同时显示早晚航班范围并保持独立优先顺序',
     targetFlightScopeList:['earlier-overlap','later-overlap']}];
   const markup=handoffPreferences(s,true);
   assert.equal((markup.match(/data-flow-target-row=/g)||[]).length,2);
-  assert.match(markup,/第1优先目标岗位<select[^>]*>[\s\S]*?value="登机查验" selected/);
+  assert.match(markup,/首选岗位<select[^>]*>[\s\S]*?value="登机查验" selected/);
   assert.match(markup,/value="earlier-overlap" selected/);
   assert.match(markup,/value="later-overlap" selected/);
-  assert.match(markup,/1\. 登机查验（早结束重叠航班）[\s\S]*2\. 登机查验（晚结束重叠航班）/);
+  assert.match(markup,/首选：登机查验（早结束重叠航班）[\s\S]*备选1：登机查验（晚结束重叠航班）/);
 });
 test('同名目标排序时逐项范围同步移动并保存',()=>{
   const s=state(),saved=[];
@@ -84,7 +121,7 @@ test('共享后续卡片定位互不冲突，停用/跨班尾项保留明确说�
   const markup=handoffPreferences(s,true),ids=Array.from(markup.matchAll(/<details id="([^"]+)"/g),m=>m[1]);
   assert.equal(new Set(ids).size,ids.length);
   assert.equal((markup.match(/data-flow-rule="2"/g)||[]).length,2,'原后续对象在两条里均可维护');
-  assert.match(markup,/后续已停用：1\. 丁（晚结束重叠航班）/);
+  assert.match(markup,/后续已停用：首选：丁（晚结束重叠航班）/);
 });
 
 function prependHarness(rows,roles=['大件1','接机1','秩序维护','登机查验']){
@@ -153,10 +190,8 @@ test('接续及禁止的目标航班都有较早选项，同名跨班可保留�
   assert.match(markup,/早结束重叠航班/);
   const policy={pairs:[],baggage:[],forbiddenHandoffs:[{flightNo:'*',sourceRole:'接机1',targets:[{role:'接机1',flightScope:'earlier-overlap'}],enabled:true}]};
   const forbidden=forbiddenHandoffsHtml(s,policy);
-  assert.match(forbidden,/<option value="earlier-overlap" selected>/);
-  const target=forbidden.match(/<select data-forbidden-target[\s\S]*?<\/select>/)[0];
-  assert.match(target,/<option value="接机1" selected>/);
-  assert.doesNotMatch(forbidden.match(/<select data-forbidden-flight[\s\S]*?<\/select>/)[0],/value="same-flight"/);
+  assert.match(forbidden,/<input[^>]*data-forbidden-role="接机1" data-forbidden-flight-scope="earlier-overlap"[^>]*checked/);
+  assert.match(forbidden,/<input[^>]*data-forbidden-role="接机1" data-forbidden-flight-scope="same-flight"[^>]*disabled/);
 });
 
 test('选重复来源时保留原来源，并指明从增加目标设置接续',()=>{
@@ -172,7 +207,7 @@ test('选重复来源时保留原来源，并指明从增加目标设置接续',
   assert.equal(source.value,'大件1','拒绝后不能显示新来源，标题却仍是大件1');
   assert.equal(saved.length,0);
   assert.match(feedback.textContent,/接机1.*已有.*来源/);
-  assert.match(feedback.textContent,/增加目标岗位/);
+  assert.match(feedback.textContent,/增加备选目标/);
 });
 
 test('配置岗位表没有重复接续编辑区，规则页保留原设置',()=>{
@@ -188,9 +223,9 @@ test('流动填写只消费可选目录，失效旧引用明确只读，不静�
   s.workRules={pairs:[],baggage:[],separationGroups:[{id:'g',name:'旧分人',flightNo:'*',roles:['大件行李拦截','接机1'],enabled:true}],forbiddenHandoffs:[{flightNo:'*',sourceRole:'大件行李拦截',targets:[{role:'入境申报',flightScope:'same-flight'}],enabled:true}]};
   const before=structuredClone(s);
   for(const markup of [handoffPreferences(s,true),workRulesHtml(s,null,null),forbiddenHandoffsHtml(s,s.workRules)]){
-    const options=markup.match(/<option[^>]*value="大件行李拦截"[^>]*>/g)??[];
+    const options=markup.match(/<option[^>]*value="大件行李拦截"[^>]*>|<input[^>]*data-forbidden-role="大件行李拦截"[^>]*>/g)??[];
     assert.ok(options.length>0,'已有引用仍有占位项，防浏览器自动换岗');
-    assert.ok(options.every(option=>option.includes('selected')&&option.includes('disabled')),'目录外岗位仅保留禁用原引用');
+    assert.ok(options.every(option=>(option.includes('selected')||option.includes('checked'))&&option.includes('disabled')),'目录外岗位仅保留禁用原引用');
     assert.match(markup,/不在当前岗位目录/);
   }
   assert.deepEqual(s,before,'渲染不得清除旧规则');
@@ -201,14 +236,32 @@ test('任意来源与目标下拉，顺序增删和特例，名称转义且没�
   const markup=handoffPreferences(state(),true);
   for(const selector of ['data-flow-source','data-flow-target','data-flow-up','data-flow-down','data-flow-remove-target','data-flow-add-target','data-flow-remove-rule','add-flow-rule','add-flow-exception'])assert.ok(markup.includes(selector));
   assert.match(markup,/自定义&lt;&amp;/);
-  assert.match(markup,/第1优先/);assert.match(markup,/第2优先/);
+  assert.match(markup,/首选岗位/);assert.match(markup,/备选1岗位/);
   assert.match(markup,/来源航班/);assert.match(markup,/目标航班/);
-  assert.match(markup,/同一个人可兼任多个合法岗位/);
-  assert.match(markup,/第1、第2优先是目标偏好，不表示必须全部承担/);
+  assert.match(markup,/非专岗默认可流动/);
+  assert.match(markup,/多个目标是备选顺序/);
   assert.doesNotMatch(markup.match(/data-rule-path>[\s\S]*?<\/span>/)[0],/ → /,'目标偏好摘要不画成必须全部经过的路线');
   assert.match(markup,/<option value="same-flight" selected>本航班/);
   assert.match(markup,/<option value="later-overlap"/);
   assert.doesNotMatch(markup,/data-relative|durationMinutes|offsetMinutes|type="number"/);
+});
+
+test('设置后续只建立空来源，失败可重试、不复制目标或自动恢复停用来源',async()=>{
+  const s=state();s.flowRuleRoles=['接机1','入境申报','登机查验'];
+  s.handoffPreferences=[{flightNo:'CX937',arrivalRole:'接机1',boardingRoles:['入境申报'],enabled:true,targetFlightScopes:{入境申报:'later-overlap'}}];
+  const saved=[],button={dataset:{flowContinue:'0'}},controls={'[data-flow-source]':{},'[data-flow-add-target]':{},'[data-flow-remove-rule]':{}};
+  const container={dataset:{flowRule:'0'},querySelector:q=>controls[q],querySelectorAll:q=>q==='[data-flow-continue]'?[button]:[]};
+  button.closest=()=>container;
+  const root={querySelector:q=>null,querySelectorAll:q=>q==='[data-flow-rule]'?[container]:[]};
+  bindHandoffPreferences(root,s,async(_,payload)=>{saved.push(structuredClone(payload.preferences));return saved.length>1;});
+  button.onclick();await Promise.resolve();button.onclick();await Promise.resolve();
+  assert.equal(saved.length,2);assert.deepEqual(saved[0],saved[1],'失败重试不带上失败的新来源');
+  assert.deepEqual(saved[1][1],{flightNo:'*',arrivalRole:'入境申报',boardingRoles:[],enabled:false,ordered:true,targetFlightScopes:{}});
+  button.onclick();await Promise.resolve();assert.equal(saved.length,2,'已有空后续直接定位，不再次保存或新增');
+  assert.equal(s.handoffPreferences.length,1);
+  const disabled={...s.handoffPreferences[0],flightNo:'*',arrivalRole:'入境申报',boardingRoles:['登机查验'],enabled:false};
+  bindHandoffPreferences(root,{...s,handoffPreferences:[...s.handoffPreferences,disabled]},async()=>{throw Error('已有后续不能保存')});
+  button.onclick();await Promise.resolve();assert.equal(disabled.enabled,false);
 });
 
 test('旧组合只读保留，日常卡片保持原索引，不提供新建组合',()=>{

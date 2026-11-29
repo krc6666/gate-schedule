@@ -7,12 +7,21 @@ import {join, resolve, extname} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createHash} from "node:crypto";
 import {dedicatedCrossConfiguration} from './dedicated-cross-fixture.mjs';
+import {verifyFlightHalfRest} from './half-rest-acceptance.mjs';
+import {cellNotesAcceptance} from './cell-notes-acceptance.mjs';
+import {twoPersonBaggageAcceptance} from './two-person-baggage-acceptance.mjs';
+import {flexibleReleaseAcceptance} from './flexible-release-acceptance.mjs';
+import {forbiddenSelectionAcceptance} from './forbidden-selection-acceptance.mjs';
+import {supportModeAcceptance} from './support-mode-acceptance.mjs';
+import {roleTimingAcceptance} from './role-timing-acceptance.mjs';
 
 const repo=fileURLToPath(new URL("../../",import.meta.url));
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,label,ms=90000){const end=Date.now()+ms;while(Date.now()<end){const x=await fn();if(x)return x;await delay(100)}throw Error("等待超时："+label)}
 
-test("静态子路径网页：运行文件失败后自动重试并完成排班和本机保存",{timeout:300000},async t=>{
+// The complete flow includes repeated solver runs and restore/reopen cycles.
+// Keep individual waits bounded while allowing the whole integration to end.
+test("静态子路径网页：运行文件失败后自动重试并完成排班和本机保存",{timeout:600000},async t=>{
   const requests=[],errors=[];let failedRuntimeOnce=false;
   const mime={".html":"text/html",".js":"application/javascript",".wasm":"application/wasm",".css":"text/css",".json":"application/json",".zip":"application/zip"};
   const server=createServer(async(req,res)=>{
@@ -21,6 +30,9 @@ test("静态子路径网页：运行文件失败后自动重试并完成排班�
       const url=new URL(req.url,"http://localhost");
       assert.ok(url.pathname.startsWith("/gate-schedule/"),"静态资源必须留在项目子路径："+url.pathname);
       const name=decodeURIComponent(url.pathname.slice("/gate-schedule/".length))||"index.html";
+      if(process.env.GATE_TEST_FAIL_CP_WORKER && /^assets\/worker-[^/]+\.js$/.test(name)){
+        res.statusCode=503;res.end('solver worker module unavailable');return;
+      }
       if(!process.env.GATE_TEST_URL&&!failedRuntimeOnce&&name.endsWith("runtime/pyodide/openpyxl-3.1.5-py2.py3-none-any.whl")){failedRuntimeOnce=true;res.statusCode=503;res.end("temporary runtime download failure");return}
       const path=resolve(repo,"build/browser",name);
       assert.ok(path.startsWith(resolve(repo,"build/browser")+(/[\\/]$/.test(resolve(repo,"build/browser"))?"":process.platform==="win32"?"\\":"/")));
@@ -33,7 +45,7 @@ test("静态子路径网页：运行文件失败后自动重试并完成排班�
   await mkdir(join(repo,".tmp"),{recursive:true});
   const directory=await mkdtemp(join(repo,".tmp/browser-local-test-"));
   let browser,ws;let next=0;const pending=new Map();
-  t.after(async()=>{await writeFile(join(repo,".tmp/browser-local-debug.json"),JSON.stringify({requests,errors},null,2));ws?.close();browser?.kill();await new Promise(r=>server.close(r));await rm(directory,{recursive:true,force:true,maxRetries:10,retryDelay:300})});
+  t.after(async()=>{await writeFile(join(repo,".tmp/browser-local-debug.json"),JSON.stringify({requests,errors},null,2));ws?.close();browser?.kill();server.closeAllConnections();await new Promise(r=>server.close(r));await rm(directory,{recursive:true,force:true,maxRetries:10,retryDelay:300})});
   browser=spawn(process.env.GATE_TEST_BROWSER??"C:/Program Files/Google/Chrome/Application/chrome.exe",
     ["--headless=new","--no-first-run","--no-default-browser-check","--disable-background-networking","--remote-debugging-port=0","--user-data-dir="+join(directory,"chrome"),"about:blank"],
     {windowsHide:true,stdio:"ignore"});
@@ -76,9 +88,42 @@ test("静态子路径网页：运行文件失败后自动重试并完成排班�
     assert.equal(result.status,200,JSON.stringify(result.value));
     return result.value;
   };
+  if(process.env.GATE_TEST_ROLE_TIMING_ONLY){
+    await roleTimingAcceptance({state,command,evaluate,reload,call});
+    assert.deepEqual(errors,[]);assert.ok(!requests.some(url=>new URL(url,base).pathname.startsWith('/api/')));return;
+  }
+  if(process.env.GATE_TEST_SUPPORT_MODE_ONLY){
+    await supportModeAcceptance({state,command,evaluate,reload,call});
+    assert.deepEqual(errors,[]);assert.ok(!requests.some(url=>new URL(url,base).pathname.startsWith('/api/')));return;
+  }
+  if(process.env.GATE_TEST_FORBIDDEN_SELECTION_ONLY){
+    await forbiddenSelectionAcceptance({state,command,evaluate,reload,call});
+    assert.deepEqual(errors,[]);assert.ok(!requests.some(url=>new URL(url,base).pathname.startsWith('/api/')));return;
+  }
+  if(process.env.GATE_TEST_FLEXIBLE_RELEASE_ONLY){
+    await flexibleReleaseAcceptance({state,command,evaluate,reload,call});
+    assert.deepEqual(errors,[]);assert.ok(!requests.some(url=>new URL(url,base).pathname.startsWith('/api/')));return;
+  }
+  if(process.env.GATE_TEST_TWO_BAGGAGE_ONLY){
+    await twoPersonBaggageAcceptance({state,command,evaluate,reload,call});
+    assert.deepEqual(errors,[]);assert.ok(!requests.some(url=>new URL(url,base).pathname.startsWith('/api/')));return;
+  }
+  if(process.env.GATE_TEST_CELL_NOTES_ONLY){
+    await cellNotesAcceptance({state,command,evaluate,reload,call,directory});
+    assert.ok(!requests.some(url=>new URL(url,base).pathname.startsWith('/api/')),'所有计算和保存须在浏览器本地完成');
+    assert.deepEqual(errors,[]);return;
+  }
+  if(process.env.GATE_TEST_HALF_REST_ONLY){
+    await verifyFlightHalfRest({command,state,evaluate,reload});
+    if(process.env.GATE_TEST_FAIL_CP_WORKER)assert.ok(requests.some(path=>/\/assets\/worker-[^/]+\.js$/.test(path)), '必须实际触发计算worker加载失败');
+    assert.deepEqual(errors,[]);
+    assert.ok(!requests.some(url=>new URL(url,base).pathname.startsWith('/api/')));
+    return;
+  }
   await command("A","save-person",{name:"网页甲"});
   assert.equal((await state("B")).people.length,0);
   const python=process.env.GATE_TEST_PYTHON??join(repo,".venv-local/Scripts/python.exe");
+  console.log('WASM integration: configuration, statistics and migration');
   const fixture=JSON.parse(execFileSync(python,["-c",`import json
 from tests.test_balance_configuration import configuration
 d=configuration()
@@ -307,6 +352,7 @@ print(json.dumps(d))`],{cwd:repo,encoding:'utf8'}));
   assert.equal(restState.plans[restId].valid,true,JSON.stringify(restState.plans[restId].issues));
   for(const key of ['earlyDepartures','afternoonRest'])assert.deepEqual(restState.relaxedShiftSummary[key].map(p=>p.memberName),['乙']);
   // The same date/clear workflow must also run entirely inside the browser.
+  console.log('WASM integration: day history, preferences and work relations');
   const preservedA=await state('A');
   const carried=await command('B','new-plan',{serviceDate:'2044-04-01'});
   const carriedPlan=carried.plans[carried.selectedPlanId];
@@ -427,18 +473,25 @@ print(json.dumps(configuration([preference(targets=['登机核验']),preference(
   const undoWasm=await command('B','undo-edit',{},relationsPlan.id);
   assert.deepEqual(undoWasm.plans[relationsPlan.id].draft,wasmDraft,'WASM撤销恢复全部大件轮换和后续岗位');
   // Phase-one core rules must run with the same Bool/Int model in WASM.
+  console.log('WASM integration: relative intervals and shared baggage');
   const relativeFixtures=JSON.parse(execFileSync(python,['-c',`import json
 from tests.test_relative_scheduling import relative_day, shared_pool_day
 print(json.dumps([relative_day(),shared_pool_day()]))`],{cwd:repo,encoding:'utf8'}));
   for(const [index,day] of relativeFixtures.entries()){
     day.serviceDate='2056-08-0'+(index+2);
+    // This relative-time example has one position. Only one ordinary person
+    // attends; two would correctly fail the current minimum-flight rule.
+    if(index===0)day.memberAvailability[1].participating=false;
     if(index===1){
       day.workRules.pairs[0].flightNo='B*';
+      // Keep this fixture's three turns tied to the flight windows rather
+      // than inheriting another example's maintained departure offsets.
+      day.workRules.baggageWindow={timeBasis:'flight-window',startBeforeMinutes:180,endBeforeMinutes:60,rotationMinutes:60,remainderToleranceMinutes:15,handoffMode:'fixed',twoPersonSecondRole:'大件2'};
       // First-flight baggage can serve its own declaration; it cannot borrow
       // the overlapping second flight's ordinary positions.
       for(const cell of day.cells)if(cell.roleName==='入境申报')cell.requiredCountOverride=cell.flightId==='A'?1:0;
     }
-    let current=await command('B','import-complete-configuration',{day,rotationEnabled:true,rotationMinutes:60});
+    let current=await command('B','import-complete-configuration',{day,workRules:day.workRules,rotationEnabled:true,rotationMinutes:60});
     const pid=current.selectedPlanId;
     const preferences=index===0 ? [] : [{flightNo:'*',arrivalRole:'大件行李拦截',boardingRoles:['入境申报','登机1','登机2'],enabled:true,ordered:true}];
     current=await command('B','save-handoff-preferences',{preferences});
@@ -461,7 +514,7 @@ print(json.dumps([relative_day(),shared_pool_day()]))`],{cwd:repo,encoding:'utf8
     assert.equal(plan.valid,true,JSON.stringify(plan.issues));
     assert.equal(plan.day.dedicatedFlightProtection,true);
     if(index===0){
-      assert.equal(plan.schedule.tasks[0].start,'前日23:30');
+      assert.equal(plan.schedule.tasks[0].start,'前日23:40');
       assert.equal(plan.schedule.tasks[0].end,'00:20');
     }else{
       const blocks=plan.schedule.tasks.filter(t=>t.roleId==='大件行李拦截').sort((a,b)=>a.start.localeCompare(b.start));
@@ -479,11 +532,14 @@ print(json.dumps([relative_day(),shared_pool_day()]))`],{cwd:repo,encoding:'utf8
   flowDay.serviceDate='2056-08-07';flowDay.roster=['甲','乙'];flowDay.roleNames=['入境申报','登机1','登机2'];
   flowDay.flights=[{id:'A',flightNo:'CX937',windowStart:'08:00',windowEnd:'11:00'},{id:'B',flightNo:'CX931',windowStart:'09:00',windowEnd:'12:00'}];
   flowDay.roleConfigs=flowDay.roleNames.map(roleName=>({roleName,requiredCount:0,workMode:roleName==='入境申报'?'arrival':'boarding',concurrent:true}));
+  // Arrival finishes before B begins; A's boarding still occupies its full
+  // window, so its different worker cannot fill B when arrival is forbidden.
+  flowDay.roleConfigs[0].relativeTiming={anchor:'arrival',offsetMinutes:0,durationMinutes:30};
   flowDay.memberConfigs=flowDay.roster.map(memberName=>({memberName,eligibleRoleNames:flowDay.roleNames}));
   flowDay.memberAvailability=flowDay.roster.map(memberName=>({memberName,participating:true}));
   const needed=new Set(['A入境申报','A登机1','B登机1']);
   flowDay.cells=flowDay.flights.flatMap(f=>flowDay.roleNames.map(roleName=>({id:f.id+roleName,flightId:f.id,flightNo:f.flightNo,roleName,rawValue:'',internalNames:[],externalLabels:[],semantics:'empty',requiredCountOverride:needed.has(f.id+roleName)?1:0,fixedMemberNames:f.id==='A'&&roleName==='入境申报'?['甲']:f.id==='A'&&roleName==='登机1'?['乙']:[]})));
-  const flowRules={pairs:[],baggage:[],separationGroups:[{id:'declaration',name:'同班申报登机分人',flightNo:'*',roles:flowDay.roleNames,enabled:true}]};
+  const flowRules={pairs:[],baggage:[],baggageWindow:null,separationGroups:[{id:'declaration',name:'同班申报登机分人',flightNo:'*',roles:flowDay.roleNames,enabled:true}]};
   const flowPrefs=[{flightNo:'*',arrivalRole:'入境申报',boardingRoles:['登机1','登机2'],enabled:true,ordered:true,targetFlightScopes:{'登机1':'later-overlap','登机2':'later-overlap'}}];
   let flowState=await command('B','import-complete-configuration',{day:flowDay,rotationEnabled:true,rotationMinutes:60,workRules:flowRules,handoffPreferences:flowPrefs});
   const flowPid=flowState.selectedPlanId;
@@ -517,10 +573,13 @@ print(json.dumps([relative_day(),shared_pool_day()]))`],{cwd:repo,encoding:'utf8
   assert.deepEqual((await state('B')).workRules,forbiddenRules);
   assert.ok((await solveCoverage()).issues.some(i=>i.code==='coverage_shortfall'));
   // Indexed baggage rules use physical baggage qualifications in WASM too.
+  console.log('WASM integration: baggage modes, rotation and transfer');
   const baggageDay=JSON.parse(execFileSync(python,['-c','import json;from tests.test_baggage_flow_roles import turn_day;print(json.dumps(turn_day()))'],{cwd:repo,encoding:'utf8'}));
   baggageDay.serviceDate='2057-08-12';
   const baggageRules={...baggageDay.workRules,forbiddenHandoffs:[{flightNo:'*',sourceRole:'大件1',targets:[{role:'登机1',flightScope:'same-flight'}],enabled:true}]};
   baggageRules.baggageWindow.remainderToleranceMinutes=15;
+  baggageRules.baggageWindow.handoffMode='flexible';
+  baggageRules.baggageWindow.twoPersonSecondRole='大件2';
   baggageRules.separationGroups.push({id:'second',name:'第二轮与申报分人',flightNo:'*',roles:['大件2','入境申报'],enabled:true});
   const baggageState=await command('B','import-complete-configuration',{day:baggageDay,workRules:baggageRules,handoffPreferences:baggageDay.flowPreferences,rotationEnabled:false,rotationMinutes:15});
   for(const role of baggageState.configuration.roleConfigs)if(!baggageDay.roleNames.includes(role.roleName))await command('B','save-role',{...role,requiredCount:0});
@@ -596,6 +655,7 @@ print(json.dumps(d))`],{cwd:repo,encoding:'utf8'}));
   assert.ok((await state('B')).flowRuleRoles.includes('登机主验'));
   assert.deepEqual((await state('B')).plans[orderedPlan.id].formalIssues.filter(i=>i.code==='coverage_order_unmet'),orderHints);
   // Run the corrected dedicated contract in the shipped WASM solver too.
+  console.log('WASM integration: dedicated roles and selected flights');
   const dedicatedInput=dedicatedCrossConfiguration();
   const dedicatedImported=await command('B','import-complete-configuration',dedicatedInput);
   const dedicatedId=dedicatedImported.selectedPlanId;
@@ -609,6 +669,7 @@ print(json.dumps(d))`],{cwd:repo,encoding:'utf8'}));
   assert.ok(dedicatedPlan.schedule.tasks.some(t=>t.roleId==='入境申报'&&t.exclusiveSameFlight));
   await reload();
   assert.equal((await state('B')).plans[dedicatedId].draft.filter(a=>a.memberId===dedicatedWorker).length,2);
+  await verifyFlightHalfRest({command,state,evaluate,reload});
   assert.deepEqual(errors,[],"网页不得发生未处理错误");
   await writeFile(join(repo,".tmp/browser-local-result.json"),JSON.stringify({requests,errors,base,productionCopy,passed:true},null,2));
 });

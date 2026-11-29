@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const repo=fileURLToPath(new URL('../../',import.meta.url));
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function until(fn,label){const end=Date.now()+90000;while(Date.now()<end){const result=await fn();if(result)return result;await delay(80)}throw Error('等待超时：'+label)}
+
+export async function forbiddenSelectionAcceptance({command,state,evaluate,reload,call}){
+  const blank=await evaluate(`fetch('/api/groups/A/workspace/backup').then(r=>r.json())`);
+  const config=JSON.parse(execFileSync(process.env.GATE_TEST_PYTHON??join(repo,'.venv/Scripts/python.exe'),
+    ['-X','utf8','-B','-c','import json;from tests.test_flexible_task_release import release_configuration;print(json.dumps(release_configuration()))'],{cwd:repo,encoding:'utf8'}));
+  let s=await command('A','import-complete-configuration',config),pid=s.selectedPlanId;
+  for(const r of s.configuration.roleConfigs)if(!config.day.roleNames.includes(r.roleName))s=await command('A','save-role',{roleName:r.roleName,requiredCount:0});
+  const sync=()=>evaluate(`(async()=>{for(const name of ['B','A']){const e=document.querySelector('#active-group');e.value=name;await e.onchange({target:e})}})()`);
+  const click=selector=>evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw Error('控件不存在：'+${JSON.stringify(selector)});for(let p=e.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;e.click()})()`);
+  const clickVisible=async selector=>{
+    const point=await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e?.checkVisibility())throw Error('控件不可见：'+${JSON.stringify(selector)});e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
+  };
+  const value=(selector,value)=>evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  await sync();await click('[data-view=schedule]');await click('#solve-draft');
+  await until(()=>evaluate(`!!document.querySelector('#confirm-prepare')`),'排班准备');await click('#confirm-prepare');
+  await until(()=>evaluate(`!document.querySelector('#confirm-prepare')&&!document.querySelector('.schedule-progress[data-run-status="running"]')`),'页面实际求解');
+  s=await state('A');pid=s.selectedPlanId;assert.equal(s.plans[pid].draft.length,5);
+  s=await command('A','adopt',{},pid);const formal=structuredClone(s.plans[pid].adopted);
+  console.log('禁止多选专项：页面基线计算完成');
+  const base='[data-work-editor="base"] [data-forbidden-rule="0"]';
+  const choice=(scope,role)=>`${base} [data-forbidden-role="${role}"][data-forbidden-flight-scope="${scope}"]`;
+  const checked=scope=>evaluate(`[...document.querySelectorAll('${base} [data-forbidden-flight-scope="${scope}"]:checked')].map(e=>e.dataset.forbiddenRole)`);
+  const save=async()=>{const revision=(await state('A')).revision;await click('#save-rules');await until(async()=>((await state('A')).revision>revision),'保存禁止目标');await until(()=>evaluate(`!document.querySelector('#save-rules').disabled`),'保存完成');};
+  await sync();await click('[data-view=rules]');await click('[data-forbidden-add-rule]');
+  await evaluate(`(()=>{const e=document.querySelector('${base} [data-forbidden-source]');e.value='接机1';e.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${base} [data-forbidden-picker]')].map(e=>e.open)`),[false,false,false]);
+  assert.equal(await evaluate(`document.querySelector('${choice('same-flight','秩序')}').checkVisibility()`),false,'岗位勾选默认不铺开');
+  assert.equal(await evaluate(`!!document.querySelector('.forbidden-handoffs > .rule-common [data-forbidden-exception-source]')`),false);
+  const choose=async(scope,role)=>{
+    const picker=`${base} [data-forbidden-picker="${scope}"]`;
+    if(!await evaluate(`document.querySelector('${picker}').open`))await clickVisible(`${picker} > summary`);
+    await clickVisible(choice(scope,role));
+  };
+  assert.equal(await evaluate(`document.querySelector('${choice('same-flight','接机1')}').disabled`),true);
+  await choose('same-flight','秩序');await choose('same-flight','申报');
+  assert.equal(await evaluate(`document.querySelector('${base} [data-forbidden-picker="same-flight"]').open`),true,'勾选重绘后仍展开，可连续勾选');
+  await clickVisible(`${base} [data-forbidden-picker="same-flight"] > summary`);
+  assert.equal(await evaluate(`document.querySelector('${choice('same-flight','秩序')}').checkVisibility()`),false);
+  assert.match(await evaluate(`document.querySelector('${base} [data-forbidden-picker="same-flight"] > summary').textContent`),/已选 2 项/);
+  assert.deepEqual(new Set(await checked('same-flight')),new Set(['秩序','申报']));
+  await click(`${base} [data-forbidden-select-all="same-flight"]`);
+  const expected=await evaluate(`[...document.querySelectorAll('${base} [data-forbidden-flight-scope="same-flight"]:not(:disabled)')].map(e=>e.dataset.forbiddenRole)`);
+  assert.deepEqual(await checked('same-flight'),expected);
+  await choose('earlier-overlap','接机1');
+  await click(`${base} [data-forbidden-clear="same-flight"]`);
+  assert.deepEqual(await checked('same-flight'),[]);assert.deepEqual(await checked('earlier-overlap'),['接机1']);
+  await click(`${base} [data-forbidden-clear-all]`);
+  assert.equal(await evaluate(`document.querySelector('${base} [data-forbidden-enabled]').checked`),false);
+  await choose('same-flight','秩序');await choose('later-overlap','登机核验');await save();
+  const common=structuredClone((await state('A')).workRules.forbiddenHandoffs[0]);
+  const exceptions='[data-work-editor="base"] .forbidden-handoffs > .rule-exceptions';
+  const form=`${exceptions} .forbidden-exception-add`;
+  await clickVisible(`${exceptions} > summary`);await clickVisible(`${form} > summary`);
+  await value(`${form} [data-forbidden-exception-flight]`,'*');
+  await clickVisible(`${form} [data-forbidden-add-exception]`);
+  assert.match(await evaluate(`document.querySelector('${form} [role="status"]').textContent`),/通用规则/);
+  await value(`${form} [data-forbidden-exception-flight]`,'zz999');
+  await clickVisible(`${form} [data-forbidden-add-exception]`);
+  assert.match(await evaluate(`document.querySelector('${form} [role="status"]').textContent`),/请选择来源岗位/);
+  await value(`${form} [data-forbidden-exception-source]`,'接机1');
+  await clickVisible(`${form} [data-forbidden-add-exception]`);
+  const exception='[data-work-editor="base"] [data-forbidden-rule="1"]';
+  assert.equal(await evaluate(`document.querySelector('${exception}').closest('.rule-exceptions')!==null`),true);
+  assert.equal(await evaluate(`document.querySelector('${exception}').open`),true,'添加后直接打开新特例');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${exception} [data-forbidden-flight-scope]:checked')].map(e=>({role:e.dataset.forbiddenRole,flightScope:e.dataset.forbiddenFlightScope}))`),common.targets);
+  await click(`${exception} [data-forbidden-clear-all]`);await save();
+  s=await state('A');assert.deepEqual(s.workRules.forbiddenHandoffs[0],common,'特例修改不改变通用');
+  assert.deepEqual(s.workRules.forbiddenHandoffs[1],{...common,flightNo:'ZZ999',targets:[],enabled:false});
+  await value(`${form} [data-forbidden-exception-flight]`,'ZZ999');await value(`${form} [data-forbidden-exception-source]`,'接机1');
+  await clickVisible(`${form} [data-forbidden-add-exception]`);
+  assert.match(await evaluate(`document.querySelector('${form} [role="status"]').textContent`),/已有特例/);
+  assert.equal(await evaluate(`document.querySelectorAll('[data-work-editor="base"] [data-forbidden-rule]').length`),2,'重复新增不覆盖、不创建重复条目');
+  await click(`${exception} [data-forbidden-delete]`);
+  await value(`${form} [data-forbidden-exception-flight]`,'ZZ999');await value(`${form} [data-forbidden-exception-source]`,'登机核验');
+  await clickVisible(`${form} [data-forbidden-add-exception]`);await save();
+  s=await state('A');assert.deepEqual(s.workRules.forbiddenHandoffs[1],{flightNo:'ZZ999',sourceRole:'登机核验',targets:[],enabled:false},'无通用来源也可在特例区单独建立空规则');
+  const rules=structuredClone(s.workRules);
+  assert.deepEqual(rules.forbiddenHandoffs[0].targets,[{role:'秩序',flightScope:'same-flight'},{role:'登机核验',flightScope:'later-overlap'}]);
+  await click('#day-work-override');await click('[data-work-editor="day"] [data-forbidden-clear-all]');await save();
+  s=await state('A');assert.deepEqual(s.workRules,rules);assert.equal(s.plans[pid].day.workRules.forbiddenHandoffs[0].enabled,false);
+  await click('#day-work-override');await save();
+  console.log('禁止多选专项：多选与分范围批量操作、当天隔离完成');
+  for(const width of [1440,390]){
+    await call('Emulation.setDeviceMetricsOverride',{width,height:1100,deviceScaleFactor:1,mobile:false});
+    await evaluate(`document.querySelectorAll('${base} [data-forbidden-picker]').forEach(e=>e.open=false)`);
+    await evaluate(`(()=>{const e=document.querySelector('${base}');for(let p=e;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;e.scrollIntoView({block:'start'})})()`);
+    assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),true);
+    await writeFile(join(repo,'.tmp',`forbidden-multiselect-${width}.png`),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+    await clickVisible(`${base} [data-forbidden-picker="same-flight"] > summary`);
+    assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),true);
+    await writeFile(join(repo,'.tmp',`forbidden-multiselect-open-${width}.png`),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  }
+  const bytes=await evaluate(`fetch('/api/groups/A/workspace/configuration/export/${pid}').then(r=>r.arrayBuffer()).then(b=>btoa(Array.from(new Uint8Array(b),x=>String.fromCharCode(x)).join('')))`);
+  const preview=await evaluate(`fetch('/api/groups/A/workspace/configuration/preview',{method:'POST',body:Uint8Array.from(atob(${JSON.stringify(bytes)}),c=>c.charCodeAt(0))}).then(r=>r.json())`);
+  assert.deepEqual(preview.payload.workRules.forbiddenHandoffs,rules.forbiddenHandoffs);
+  const rootRevision=await evaluate(`fetch('/api/groups/A/workspace/backup').then(r=>r.json()).then(s=>s.revision)`);
+  const restore=await evaluate(`fetch('/api/groups/A/workspace/restore?expectedRevision=${(await state('A')).revision}&expectedGroupsRevision=${rootRevision}',{method:'POST',body:JSON.stringify(${JSON.stringify(blank)})}).then(async r=>({status:r.status,value:await r.json()}))`);
+  assert.equal(restore.status,200,JSON.stringify(restore.value));assert.equal(Object.keys((await state('A')).plans).length,0,'先还原空库再导入');
+  const fresh=await evaluate(`fetch('/api/groups/A/workspace/configuration/preview',{method:'POST',body:Uint8Array.from(atob(${JSON.stringify(bytes)}),c=>c.charCodeAt(0))}).then(r=>r.json())`);
+  await command('A','import-complete-configuration',fresh.payload);
+  await reload();s=await state('A');const importedPid=s.selectedPlanId;
+  console.log('禁止多选专项：空库导入并重开完成');
+  assert.deepEqual(s.workRules.forbiddenHandoffs,rules.forbiddenHandoffs);
+  s=await command('A','solve',{},importedPid);let p=s.plans[importedPid];
+  assert.ok(p.draft.length<5&&p.draft.length>0,'多选禁止必须在真实求解中生效');
+  assert.ok(!p.issues.some(i=>i.code==='forbidden_handoff'));
+  const member=s.people.find(m=>m.name==='甲').id;
+  for(const role of ['接机1','秩序']){
+    const task=p.schedule.tasks.find(t=>t.roleId===role);
+    s=await command('A','edit-slot',{taskId:task.id,slot:0,memberId:member},importedPid);p=s.plans[importedPid];
+  }
+  assert.ok(p.issues.some(i=>i.code==='forbidden_handoff'),'人工破坏仍必须检出禁止');
+  s=await state('A');assert.deepEqual(s.plans[pid].adopted,formal);
+  await sync();await click('[data-view=rules]');await click('[data-rule-jump="forbidden-rules-base"]');
+  assert.deepEqual(await checked('same-flight'),['秩序']);assert.deepEqual(await checked('later-overlap'),['登机核验']);
+  console.log('禁止岗位多选、分范围全选/清空、全部清空、当天隔离、Excel空库迁移重开、实际求解及人工反向检查通过');
+}

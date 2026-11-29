@@ -58,7 +58,9 @@ def shortage_handoff_configuration():
     day = data['day']
     day['flights'][1].update(windowStart='10:30', windowEnd='11:30')
     day['roleNames'] = ['接机1', '登机查验']
-    day['roleConfigs'] = [dict(roleName=role, requiredCount=1, workMode=mode, concurrent=True)
+    day['roleConfigs'] = [dict(roleName=role, requiredCount=1, workMode=mode, concurrent=True,
+                               **({'relativeTiming': {'anchor':'arrival','offsetMinutes':0,'durationMinutes':30}}
+                                  if role == '接机1' else {}))
                           for role, mode in [('接机1', 'arrival'), ('登机查验', 'boarding')]]
     day['roster'] = ['甲']
     day['memberConfigs'] = [dict(memberName='甲', eligibleRoleNames=day['roleNames'])]
@@ -242,7 +244,7 @@ class CoverageMigrationTests(unittest.TestCase):
                 if role['roleName'] not in data['day']['roleNames']:
                     state = work.execute(state['revision'], 'save-role', {**role, 'requiredCount': 0})
             state = work.execute(state['revision'], 'solve', {}, state['selectedPlanId'])
-            self.assertEqual({'imported-early'}, {a['taskId'] for a in state['plans'][state['selectedPlanId']]['draft']})
+            self.assertEqual({'imported-early','imported-late'}, {a['taskId'] for a in state['plans'][state['selectedPlanId']]['draft']})
             payload = import_complete_configuration(work.export_complete_configuration())
             target_path = Path(directory) / 'target.db'
             target = Workbench(target_path)
@@ -259,8 +261,9 @@ class CoverageMigrationTests(unittest.TestCase):
             self.assertEqual(data['balanceSettings']['coveragePriorities'], current['balanceSettings']['coveragePriorities'])
             tasks = {t['id']: t for t in current['schedule']['tasks']}
             flights = {f['id']: f['flightNo'] for f in current['schedule']['flights']}
-            self.assertEqual({('A100', '接机1')}, {(flights[tasks[a['taskId']]['flightId']], tasks[a['taskId']]['roleId']) for a in current['draft']})
-            self.assertTrue(all(i['code'] == 'coverage_shortfall' for i in current['issues']))
+            self.assertEqual({('A100', '接机1'),('B200','接机1')}, {(flights[tasks[a['taskId']]['flightId']], tasks[a['taskId']]['roleId']) for a in current['draft']})
+            self.assertEqual({'coverage_shortfall'}, {i['code'] for i in current['issues']})
+            self.assertEqual({'登机查验'}, {tasks[i['taskId']]['roleId'] for i in current['issues']})
             restored = Workbench(Path(directory) / 'restored.db')
             restored.restore(0, target.backup())
             state = restored.snapshot()
@@ -268,7 +271,7 @@ class CoverageMigrationTests(unittest.TestCase):
             current = state['plans'][state['selectedPlanId']]
             tasks = {t['id']: t for t in current['schedule']['tasks']}
             flights = {f['id']: f['flightNo'] for f in current['schedule']['flights']}
-            self.assertEqual({('A100', '接机1')}, {(flights[tasks[a['taskId']]['flightId']], tasks[a['taskId']]['roleId']) for a in current['draft']})
+            self.assertEqual({('A100', '接机1'),('B200','接机1')}, {(flights[tasks[a['taskId']]['flightId']], tasks[a['taskId']]['roleId']) for a in current['draft']})
 
     def test_protected_shortfall_warns_and_old_page_omission_keeps_selection(self):
         with tempfile.TemporaryDirectory(dir=ROOT / '.tmp', prefix='coverage-warning-') as directory:

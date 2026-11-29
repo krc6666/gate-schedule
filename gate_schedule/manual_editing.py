@@ -49,8 +49,13 @@ def issue_data(scenario, issues):
 
 def slot_issues(scenario, assignments, task_id, slot, member_id):
     trial = replace_slot(scenario, assignments, task_id, slot, member_id)
+    from .domain import minimum_flight_issues, selected_flight_issues
+    before_idle = {i.member_id for i in minimum_flight_issues(scenario, assignments)}
+    before_missing = set(selected_flight_issues(scenario, assignments))
     return trial, [i for i in validate_schedule(scenario, trial)
-                   if i.severity != 'warning' and i.code not in {'coverage_shortfall', 'flight_count_spread'} and (i.task_id == task_id or task_id in i.related_task_ids or i.member_id == member_id)]
+                   if i.severity != 'warning' and i.code not in {'coverage_shortfall', 'flight_count_spread'} and (i.task_id == task_id or task_id in i.related_task_ids or i.member_id == member_id
+                       or (i.code == 'member_without_flight' and i.member_id not in before_idle)
+                       or (i.code == 'selected_flight_missing' and i not in before_missing))]
 
 
 def candidate_options(scenario, assignments, task_id, slot=0):

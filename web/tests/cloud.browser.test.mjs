@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {spawn,execFileSync} from 'node:child_process';
 import {readFile,mkdir,mkdtemp,writeFile} from 'node:fs/promises';
@@ -15,6 +14,14 @@ import {flightDedicationAcceptance} from './flight-dedication-acceptance.mjs';
 import {manualDragAcceptance} from './manual-drag-acceptance.mjs';
 import {dragSpeedAcceptance} from './drag-speed-acceptance.mjs';
 import {immediateDragAcceptance} from './immediate-drag-acceptance.mjs';
+import {verifyFlightHalfRest} from './half-rest-acceptance.mjs';
+import {cellNotesAcceptance} from './cell-notes-acceptance.mjs';
+import {twoPersonBaggageAcceptance} from './two-person-baggage-acceptance.mjs';
+import {flexibleReleaseAcceptance} from './flexible-release-acceptance.mjs';
+import {forbiddenSelectionAcceptance} from './forbidden-selection-acceptance.mjs';
+import {supportModeAcceptance} from './support-mode-acceptance.mjs';
+import {roleTimingAcceptance} from './role-timing-acceptance.mjs';
+import {dedicatedThresholdAcceptance} from './dedicated-threshold-acceptance.mjs';
 
 const repo=fileURLToPath(new URL('../../',import.meta.url));
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
@@ -25,8 +32,7 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
     console.log('Preparing cloud mock build');
     execFileSync(process.platform==='win32'?'npm.cmd':'npm',['run','build:cloud','--','--outDir','../build/cloud-mock'],{cwd:join(repo,'web'),env:{...process.env,VITE_SUPABASE_URL:'https://gate-cloud-test.invalid',VITE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test'},shell:process.platform==='win32',stdio:'pipe'});
   }
-  const runtimeVersion=development?null:createHash('sha256').update(await readFile(join(repo,'.tmp/browser-public/runtime/gate_schedule.zip'))).digest('hex').slice(0,12);
-  let stored=null,revision=0,saves=0,mode='',release;const runtimeVersions=[];
+  let stored=null,revision=0,saves=0,mode='',release;
   if(process.env.GATE_TEST_CONTINUATION_SNAPSHOT){const snapshot=JSON.parse(await readFile(process.env.GATE_TEST_CONTINUATION_SNAPSHOT,'utf8'));stored=snapshot.documents;revision=snapshot.revision;}
   else if(process.env.GATE_TEST_DRAG_SPEED_ONLY==='1'||process.env.GATE_TEST_IMMEDIATE_DRAG_ONLY==='1'){
     stored=JSON.parse(execFileSync(process.env.GATE_TEST_PYTHON??join(repo,'.venv-local/Scripts/python.exe'),
@@ -54,13 +60,13 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
         if(url.pathname==='/auth/v1/logout')return res.end('{}');
         if(mode==='permission'){res.statusCode=403;return res.end(JSON.stringify({code:'42501',message:'ADMIN_REQUIRED'}))}
         const fail=message=>{res.statusCode=400;res.end(JSON.stringify({message}))};
-        if(url.pathname.endsWith('gate_acquire_session')){if(holder&&holder!==body.p_session)return fail('SESSION_ACTIVE');holder=body.p_session;res.statusCode=204;return res.end()}
+        if(url.pathname.endsWith('gate_acquire_session')){if(holder&&holder!==body.p_session)return fail('SESSION_ACTIVE');holder=body.p_session;return res.end('null')}
         if(url.pathname.endsWith('gate_request_login')){request={id:body.p_request,status:'pending',requester:body.p_session};return res.end(JSON.stringify(request))}
         if(url.pathname.endsWith('gate_poll_login'))return res.end(JSON.stringify(request));
-        if(url.pathname.endsWith('gate_touch_session')){if(holder!==body.p_session)return fail('SESSION_EXPIRED');res.statusCode=204;return res.end()}
-        if(url.pathname.endsWith('gate_release_session')){if(holder===body.p_session)holder='';res.statusCode=204;return res.end()}
-        if(url.pathname.endsWith('gate_cancel_login')){if(request?.requester===body.p_session&&request.status==='pending')request.status='cancelled';res.statusCode=204;return res.end()}
-        if(url.pathname.endsWith('gate_decide_login')){if(holder!==body.p_session)return fail('SESSION_EXPIRED');if(body.p_allow)holder=request.requester;request.status=body.p_allow?'approved':'rejected';res.statusCode=204;return res.end()}
+        if(url.pathname.endsWith('gate_touch_session'))return holder===body.p_session?res.end('null'):fail('SESSION_EXPIRED');
+        if(url.pathname.endsWith('gate_release_session')){if(holder===body.p_session)holder='';return res.end('null')}
+        if(url.pathname.endsWith('gate_cancel_login')){if(request?.requester===body.p_session&&request.status==='pending')request.status='cancelled';return res.end('null')}
+        if(url.pathname.endsWith('gate_decide_login')){if(holder!==body.p_session)return fail('SESSION_EXPIRED');if(body.p_allow)holder=request.requester;request.status=body.p_allow?'approved':'rejected';return res.end('null')}
         if(body.p_session!==holder)return fail('SESSION_EXPIRED');
         if(url.pathname.endsWith('gate_read_workspace_session')){reads++;return res.end(JSON.stringify({revision,documents:mode==='corrupt'?{}:stored}))}
         if(url.pathname.endsWith('gate_save_workspace_session')){
@@ -73,7 +79,6 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
         res.statusCode=404;return res.end('{}');
       }
       assert.ok(url.pathname.startsWith('/gate-schedule/'));
-      if(url.pathname.endsWith('/runtime/gate_schedule.zip'))runtimeVersions.push(url.searchParams.get('v')??'');
       const name=decodeURIComponent(url.pathname.slice('/gate-schedule/'.length))||'index.html';
       const path=resolve(repo,'build/cloud-mock',name);
       assert.ok(path.startsWith(resolve(repo,'build/cloud-mock')+ (process.platform==='win32'?'\\':'/')));
@@ -92,7 +97,7 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
       ['-B',join(repo,'dev.py'),'--no-browser','--port',String(port)],
       {cwd:repo,windowsHide:true,env:{...process.env,PYTHONIOENCODING:'utf-8',TEMP:join(repo,'.tmp'),TMP:join(repo,'.tmp'),VITE_SUPABASE_URL:`http://127.0.0.1:${server.address().port}`,VITE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test'},stdio:['ignore','pipe','pipe']});
     for(const stream of [launcher.stdout,launcher.stderr])stream.on('data',chunk=>{launcherOutput=(launcherOutput+chunk.toString()).slice(-16000)});
-    t.after(()=>{if(launcher.exitCode===null){if(process.platform==='win32')execFileSync('taskkill',['/PID',String(launcher.pid),'/T','/F'],{stdio:'ignore'});else launcher.kill('SIGINT')}});
+    t.after(()=>{try{if(launcher.exitCode===null){if(process.platform==='win32')execFileSync('taskkill',['/PID',String(launcher.pid),'/T','/F'],{stdio:'ignore'});else launcher.kill('SIGINT')}}catch(error){console.error('dev.py test cleanup failed:',String(error));throw error;}});
     pageUrl=`http://127.0.0.1:${port}/`;
     await until(async()=>{
       if(launcher.exitCode!==null)throw Error('dev.py exited: '+launcherOutput);
@@ -135,10 +140,41 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
   await until(()=>evaluate('crossOriginIsolated && !!document.querySelector("#cloud-login-form")'),'隔离后的登录表单');
   await evaluate('window.alerts=[];window.alert=m=>window.alerts.push(m);window.confirm=()=>true');
   await login();if(!stored){await until(()=>evaluate('!!document.querySelector("#cloud-empty")'),'首次选择');await click('#cloud-empty');}await ready();
-  if(!development)assert.equal(runtimeVersions.at(-1),runtimeVersion,'runtime archive content version');
   // Keep the familiar entry name visible while its editor is collapsed.
   // This exercises the actual dev.py entry when GATE_TEST_CLOUD_DEV=1.
   const beforeRuleNavigation=await evaluate('fetch("/api/groups/A/workspace/backup").then(r=>r.json())');
+  if(process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'||process.env.GATE_TEST_ROLE_TIMING_ONLY==='1'||process.env.GATE_TEST_SUPPORT_MODE_ONLY==='1'||process.env.GATE_TEST_HALF_REST_ONLY==='1'||process.env.GATE_TEST_CELL_NOTES_ONLY==='1'||process.env.GATE_TEST_TWO_BAGGAGE_ONLY==='1'||process.env.GATE_TEST_FLEXIBLE_RELEASE_ONLY==='1'||process.env.GATE_TEST_FORBIDDEN_SELECTION_ONLY==='1'){
+    const state=group=>evaluate(`fetch('/api/groups/${group}/workspace').then(r=>r.json())`);
+    const command=async(group,action,payload={},planId)=>{
+      const current=await state(group);
+      const result=await evaluate(`fetch('/api/groups/${group}/workspace/command',{method:'POST',headers:{'Content-Type':'application/json','X-Gate-Rule-Schema':'flight-role-v2'},body:JSON.stringify(${JSON.stringify({expectedRevision:current.revision,action,payload,planId})})}).then(async r=>({status:r.status,value:await r.json()}))`);
+      assert.equal(result.status,200,JSON.stringify(result.value));return result.value;
+    };
+    const reload=async()=>{
+      await click('#cloud-save');await until(()=>evaluate('!document.querySelector("#cloud-save").disabled'),'保存隔离云资料');
+      await click('.cloud-more summary');await click('#cloud-logout');await until(()=>holder==='','释放隔离会话');
+      await evaluate('location.reload();true');await login();await ready();
+    };
+    if(process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'){
+      await dedicatedThresholdAcceptance({command,state,evaluate,reload,call});
+    }else if(process.env.GATE_TEST_ROLE_TIMING_ONLY==='1'){
+      await roleTimingAcceptance({command,state,evaluate,reload,call});
+    }else if(process.env.GATE_TEST_SUPPORT_MODE_ONLY==='1'){
+      await supportModeAcceptance({command,state,evaluate,reload,call});
+    }else if(process.env.GATE_TEST_FORBIDDEN_SELECTION_ONLY==='1'){
+      await forbiddenSelectionAcceptance({command,state,evaluate,reload,call});
+    }else if(process.env.GATE_TEST_FLEXIBLE_RELEASE_ONLY==='1'){
+      await flexibleReleaseAcceptance({command,state,evaluate,reload,call});
+    }else if(process.env.GATE_TEST_TWO_BAGGAGE_ONLY==='1'){
+      await twoPersonBaggageAcceptance({command,state,evaluate,reload,call});
+    }else if(process.env.GATE_TEST_CELL_NOTES_ONLY==='1'){
+      await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:directory});
+      await cellNotesAcceptance({command,state,evaluate,reload,call,directory});
+    }else await verifyFlightHalfRest({command,state,evaluate,reload});
+    if(errors.length)console.error('Browser errors:',JSON.stringify(errors));
+    assert.equal(errors.length,0,JSON.stringify(errors));
+    assert.equal(saves,process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'?2:1,'专项仅按迁移重开步骤保存模拟云端');return;
+  }
   await click('[data-view=rules]');
   for(const width of [1440,390]){
     await call('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:false});

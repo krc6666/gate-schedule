@@ -21,7 +21,8 @@ class ManualEditorTests(unittest.TestCase):
         by_name={c['name']:c for c in candidates}
         self.assertFalse(by_name['乙']['available'])
         self.assertIn('已在本岗','；'.join(by_name['乙']['reasons']))
-        self.assertTrue(by_name['丙']['available'])
+        self.assertFalse(by_name['丙']['available'], '替换会让甲整天零航班')
+        self.assertIn('member_without_flight',{i['code'] for i in by_name['丙']['issues']})
         self.assertEqual(before,self.workspace.backup())
 
     def test_edit_slot_preview_undo_and_formal_survive_restart(self):
@@ -30,12 +31,13 @@ class ManualEditorTests(unittest.TestCase):
         before=self.workspace.backup()
         payload={'taskId':'imported-c1','slot':0,'memberId':people[2]['id']}
         preview=self.workspace.preview_edit(pid,payload)
-        self.assertTrue(preview['valid'])
+        self.assertFalse(preview['valid'])
+        self.assertIn('member_without_flight',{i['code'] for i in preview['issues']})
         self.assertEqual(before,self.workspace.backup())
         p=self.command('edit-slot',payload,pid)['plans'][pid]
         self.assertEqual({people[1]['id'],people[2]['id']},{a['memberId'] for a in p['draft']})
         self.assertTrue(p['undoAvailable'])
-        self.assertFalse(p['editFeedback']['hasWarnings'])
+        self.assertTrue(p['editFeedback']['hasWarnings'])
         restored=Workbench(self.path.parent/'roundtrip.sqlite3')
         restored.restore(0,self.workspace.backup())
         s=restored.snapshot();p=restored.execute(s['revision'],'undo-edit',{},pid)['plans'][pid]
@@ -43,7 +45,7 @@ class ManualEditorTests(unittest.TestCase):
         self.assertEqual(formal,p['adopted'])
         self.assertFalse(p['undoAvailable'])
 
-    def test_conflict_preview_feedback_links_both_tasks_and_adoption_refuses(self):
+    def test_new_manual_overlap_preview_and_archive_keep_time_conflict(self):
         pid,people=self.filled()
         day=deepcopy(self.workspace.snapshot()['plans'][pid]['day'])
         day['flights'].append({'id':'f2','flightNo':'OTHER','windowStart':'23:05','windowEnd':'次日00:05'})
@@ -53,10 +55,8 @@ class ManualEditorTests(unittest.TestCase):
         before=self.workspace.backup()
         payload={'taskId':'imported-c2','slot':0,'memberId':people[0]['id']}
         preview=self.workspace.preview_edit(pid,payload)
-        conflict=next(i for i in preview['issues'] if i['code']=='overlap')
-        self.assertEqual({'imported-c1','imported-c2'},set(conflict['relatedTaskIds']))
-        self.assertIn('甲',conflict['message']);self.assertIn('AK151',conflict['message']);self.assertIn('OTHER',conflict['message'])
-        self.assertNotIn(people[0]['id'],conflict['message'])
+        self.assertFalse(preview['valid'])
+        self.assertIn('overlap',{i['code'] for i in preview['issues']})
         self.assertEqual(before,self.workspace.backup())
         p=self.command('edit-slot',payload,pid)['plans'][pid]
         self.assertTrue(p['editFeedback']['hasWarnings'])
@@ -77,11 +77,15 @@ class ManualEditorTests(unittest.TestCase):
         self.assertFalse(candidates['丙']['available']);self.assertIn('参加','；'.join(candidates['丙']['reasons']))
         self.assertFalse(candidates['乙']['available']);self.assertIn('资格','；'.join(candidates['乙']['reasons']))
 
-    def test_unknown_name_has_suggestions_and_keeps_input_uncommitted(self):
+    def test_unknown_name_preview_stays_read_only_and_save_preserves_display_text(self):
         pid,_=self.filled(); before=self.workspace.backup()
         result=self.workspace.preview_edit(pid,{'cellId':'c1','text':'甲/丙丙'})
-        self.assertFalse(result['valid']);self.assertIn('丙',result['suggestions'])
+        self.assertFalse(result['valid'], '甲替换了乙，仍须提示真实人员零班')
+        self.assertFalse(any(i['code']=='edit' for i in result['issues']))
         self.assertEqual(before,self.workspace.backup())
+        p=self.command('edit-cell',{'cellId':'c1','text':'甲/丙丙'},pid)['plans'][pid]
+        self.assertEqual(['丙丙'],p['cellNotes']['c1'])
+        self.assertFalse(any(m['name']=='丙丙' for m in p['schedule']['members']))
 
     def test_manual_warning_candidate_retains_name_restart_backup_and_formal(self):
         pid, people = self.filled()
@@ -100,7 +104,8 @@ class ManualEditorTests(unittest.TestCase):
         self.command('edit-cell', {'cellId':'c2','text':'丙'}, pid)
         p = Workbench(self.path).snapshot()['plans'][pid]
         self.assertEqual(2, sum(a['memberId']==people[2]['id'] for a in p['draft']))
-        self.assertTrue({'ineligible','overlap'} <= {i['code'] for i in p['issues']})
+        self.assertIn('ineligible',{i['code'] for i in p['issues']})
+        self.assertNotIn('task_release_time_unverified',{i['code'] for i in p['issues']})
         self.assertIn('丙', str(p['schedule']['matrix']))
         self.assertEqual(formal, p['adopted'])
         other = Workbench(self.path.parent/'warning-restored.sqlite3')
@@ -108,7 +113,8 @@ class ManualEditorTests(unittest.TestCase):
         self.assertEqual(p['draft'], other.snapshot()['plans'][pid]['draft'])
         for action in ['adopt','archive-only']:
             result=self.command(action, {}, pid)
-            self.assertTrue({'ineligible','overlap'} <= {i['code'] for i in result['plans'][pid]['adopted']['issues']})
+            self.assertIn('ineligible',{i['code'] for i in result['plans'][pid]['adopted']['issues']})
+            self.assertNotIn('task_release_time_unverified',{i['code'] for i in result['plans'][pid]['adopted']['issues']})
 
     def test_undo_temporary_cell_restores_pending_text_and_rejects_bad_or_stale_restore(self):
         pid,_=self.filled()

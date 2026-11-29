@@ -132,7 +132,11 @@ class BrowserRuntimeTests(unittest.TestCase):
             day['phaseHandoffs'] = [['A', 'B']] if enabled else []
             for entry in day['memberAvailability']:
                 entry['participating'] = entry['memberName'] == '甲'
-                entry['halfRest'] = 'late-start' if enabled and entry['participating'] else None
+                entry['halfRest'] = 'selected-flights' if enabled and entry['participating'] else None
+                if entry['halfRest']:
+                    entry['workFlightNos'] = ['B200']
+                else:
+                    entry.pop('workFlightNos', None)
             for role in day['roleConfigs']:
                 role['concurrent'] = not enabled
                 role['exclusiveSameFlight'] = enabled
@@ -187,7 +191,7 @@ class BrowserRuntimeTests(unittest.TestCase):
                     for entry in source_day['day']['memberAvailability']:
                         restored_entry = next(a for a in current['day']['memberAvailability']
                                               if a['memberName'] == entry['memberName'])
-                        for key in ('participating', 'halfRest', 'availableFrom', 'availableUntil'):
+                        for key in ('participating', 'halfRest', 'workFlightNos', 'availableFrom', 'availableUntil'):
                             self.assertEqual(entry.get(key), restored_entry.get(key), key)
                     self.assertFalse(next(a for a in current['day']['memberAvailability']
                                           if a['memberName'] == '丙')['participating'])

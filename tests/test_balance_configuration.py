@@ -76,8 +76,9 @@ class BalanceConfigurationTests(unittest.TestCase):
         content = export_complete_configuration(data)
         book = load_workbook(BytesIO(content))
         self.assertTrue({'排班平衡', '重点次数修正', '人员身份'} <= set(book.sheetnames))
-        retired={'岗位性质','当天岗位例外','相对岗位时间','当天相对时间例外','岗位时间','航班衔接','支援释放规则','岗位方式例外'}
+        retired={'岗位性质','当天岗位例外','当天相对时间例外','岗位时间','航班衔接','支援释放规则','岗位方式例外'}
         self.assertTrue(all(sheet.sheet_state == ('hidden' if sheet.title in retired else 'visible') for sheet in book))
+        self.assertEqual('visible', book['相对岗位时间'].sheet_state)
         self.assertEqual(['月份', '人员ID', '姓名', '岗位', '修正次数'], [cell.value for cell in book['重点次数修正'][1]])
         self.assertEqual(['2026-08', 'stable-a', '甲', '登机主验', 3], [cell.value for cell in book['重点次数修正'][2]])
         values = {row[0].value: row[1] for row in book['排班平衡'].iter_rows(min_row=2)}
@@ -250,6 +251,8 @@ class BalanceWorkspaceMigrationTests(unittest.TestCase):
 
     def test_priority_adjustments_excel_restart_change_actual_selection(self):
         data = self.maintained()
+        # One slot: optional leaders can swap by monthly counts without idling a regular worker.
+        data['peopleTeamLeaders']={'甲':True,'乙':True}
         data['balanceSettings']['flightCountGap'] = None
         data['day']['flights'] = data['day']['flights'][:1]
         data['day']['cells'] = data['day']['cells'][:1]

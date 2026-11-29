@@ -33,9 +33,18 @@ export async function solveCp(raw: string, solution: (values: string) => boolean
   }
   activeSolver = solver;
   try {
-    const status = await solver.solve(model, {executor: "worker", numWorkers: input.parameters.num_search_workers ?? 0,
+    const options = {numWorkers: input.parameters.num_search_workers ?? 0,
       randomSeed: input.parameters.random_seed ?? 0, maxTimeInSeconds: input.parameters.max_time_in_seconds ?? 5,
-      solutionCallback: new Candidate()});
+      solutionCallback: new Candidate()};
+    let status;
+    try { status = await solver.solve(model, {...options, executor: "worker"}); }
+    catch (error) {
+      if (!/CP-SAT worker failed to load:/i.test(String(error))) throw error;
+      // Already inside browser-worker: the supported direct executor can run
+      // the same WASM model without loading a second worker module. Only a
+      // worker startup failure permits this fallback; model/rule errors do not.
+      status = await solver.solve(model, {...options, executor: "direct"});
+    }
     const names: Record<string, number> = {UNKNOWN: 0, MODEL_INVALID: 1, FEASIBLE: 2, INFEASIBLE: 3, OPTIMAL: 4};
     const label = String(status ?? "UNKNOWN");
     return JSON.stringify({status: names[label] ?? 0,

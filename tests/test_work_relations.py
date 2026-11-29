@@ -292,8 +292,10 @@ class WorkRelationsTests(unittest.TestCase):
             self.assertEqual(3,len(state['plans'][newid]['day']['taskHandoffs']))
             state=target.execute(state['revision'],'solve',{},newid)
             self.assertIn('flowPreferences',state['plans'][newid]['day'])
-            self.assertTrue(all(i['code']=='coverage_shortfall' for i in state['plans'][newid]['issues']))
-            self.assertLess(len(state['plans'][newid]['draft']),6,'当前重排不能再借用重叠航班人员')
+            current=state['plans'][newid]
+            self.assertTrue(current['day']['strictTaskIntervals'])
+            self.assertEqual({'coverage_shortfall'}, {i['code'] for i in current['issues']})
+            self.assertEqual(len(current['draft']),5,'未配岗位时段时不得用旧接岗确认放行跨班重叠')
             self.assertEqual(formal,target.backup()['state']['plans'][pid]['adopted'])
 
 

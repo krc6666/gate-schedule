@@ -10,6 +10,27 @@ from tests.test_balance_configuration import configuration
 
 
 class CloudDocumentsTests(unittest.TestCase):
+    def test_old_threshold_missing_loads_default_without_rewriting_or_changing_formals(self):
+        for state in self.documents[GroupWorkspaces.KEY]['groups'].values():
+            state.pop('dedicatedSupportThreshold', None)
+        before = deepcopy(self.documents)
+        validate_cloud_documents(self.documents)
+        loaded = GroupWorkspaces(Path('unused'), store=BrowserStore(self.documents))
+        for group in ('A', 'B'):
+            self.assertEqual(2, loaded.workbench(group).snapshot()['dedicatedSupportThreshold'])
+        self.assertEqual(before, self.documents)
+
+    def test_old_display_preference_cloud_snapshot_is_compatible_without_rewrite(self):
+        for state in self.documents[GroupWorkspaces.KEY]['groups'].values():
+            state['displayPreferences'].pop('cellSize', None)
+        before = deepcopy(self.documents)
+        validate_cloud_documents(self.documents)
+        self.assertEqual(before, self.documents)
+        loaded = GroupWorkspaces(Path('unused'), store=BrowserStore(self.documents))
+        for group in ('A', 'B'):
+            self.assertEqual(100, loaded.workbench(group).snapshot()['displayPreferences']['cellSize'])
+        self.assertEqual(before, self.documents)
+
     def test_old_role_wide_dedication_can_open_and_materialize_without_writing_original(self):
         for group in ('A', 'B'):
             state = self.documents[GroupWorkspaces.KEY]['groups'][group]
@@ -100,7 +121,7 @@ class CloudDocumentsTests(unittest.TestCase):
         for group, tolerance in [('A',15),('B',45)]:
             wb=self.groups.workbench(group);day=baggage_day()
             day['workRules']['baggageWindow']['remainderToleranceMinutes']=tolerance
-            state=wb.execute(wb.snapshot()['revision'],'import-complete-configuration',dict(day=day,workRules=day['workRules'],rotationEnabled=True,rotationMinutes=60))
+            state=wb.execute(wb.snapshot()['revision'],'import-complete-configuration',dict(day=day,workRules=day['workRules'],rotationEnabled=True,rotationMinutes=60,peopleTeamLeaders={'甲':False,'乙':True,'丙':True}))
             for role in state['configuration']['roleConfigs']:
                 if role['roleName']!='大件行李拦截':state=wb.execute(state['revision'],'save-role',{**role,'requiredCount':0})
             state=wb.execute(state['revision'],'solve',{},state['selectedPlanId'])

@@ -216,6 +216,7 @@ class Member:
     team_leader: bool = False
     status: str = "正常"
     half_rest: str | None = None
+    work_flight_nos: tuple[str, ...] | None = None
 
 
 def has_role_qualification(member: Member, role_id: str) -> bool:
@@ -370,10 +371,12 @@ class ImportedMemberAvailability:
     available_from: str | None = None
     available_until: str | None = None
     half_rest: str | None = None
+    work_flight_nos: tuple[str, ...] | None = None
 
     def __post_init__(self):
         if self.half_rest not in HALF_REST_MODES:
-            raise ValueError("半休时段必须为不半休、上午半休或下午半休")
+            raise ValueError("半休方式必须为不半休、上午半休、下午半休或按航班选择")
+        object.__setattr__(self, 'work_flight_nos', validate_work_flight_nos(self.half_rest, self.work_flight_nos))
 
 
 @dataclass(frozen=True)
@@ -408,11 +411,15 @@ class ImportedDay:
     task_handoffs: tuple[str, ...] = ()
     dedicated_flight_protection: bool = True
     flow_preferences: tuple[dict, ...] | None = None
+    strict_task_intervals: bool = False
 
     def __post_init__(self):
         if self.attendance_mode not in {"bounded", "duty"}:
             raise ValueError("当天出勤方式无效")
-        if type(self.work_rules_override) is not bool or type(self.dedicated_flight_protection) is not bool or (self.work_rules_override and self.work_rules is None) or any(not isinstance(k,str) for k in self.task_handoffs):
+        if (type(self.work_rules_override) is not bool or type(self.dedicated_flight_protection) is not bool
+                or type(self.strict_task_intervals) is not bool
+                or (self.work_rules_override and self.work_rules is None)
+                or any(not isinstance(k,str) for k in self.task_handoffs)):
             raise ValueError('当天岗位搭配覆盖或衔接确认无效')
         if self.work_rules is not None:
             validate_work_rules(self.work_rules)
@@ -467,6 +474,31 @@ def imported_task_timing(day: ImportedDay, cell: ImportedCell):
     if flight is None:
         return None, ValidationIssue('unknown_flight', f'{cell.flight_no} 引用未知航班', cell.id)
     window = (day.work_rules or {}).get('baggageWindow')
+    if day.strict_task_intervals:
+        # Baggage keeps its dedicated window owner. Ordinary role timings use
+        # the visible flight start as arrival and otherwise occupy the full
+        # schedule window until a relative interval is configured.
+        if cell.role_name == '大件行李拦截' and window is not None:
+            if window.get('timeBasis') == 'flight-window':
+                return (parse_minutes(flight.window_start), parse_minutes(flight.window_end), 'exact'), None
+            start = parse_minutes(flight.window_end) - window['startBeforeMinutes']
+            end = parse_minutes(flight.departure_time or flight.window_end) - window['endBeforeMinutes']
+            if end <= start:
+                return None, ValidationIssue('invalid_baggage_window', f'{cell.flight_no} 大件截载必须晚于开检，请核对模板结束、起飞和提前分钟', cell.id)
+            return (start, end, 'exact'), None
+        explicit = mode == 'timed' and (cell.work_start is not None or cell.work_end is not None)
+        if explicit:
+            if not cell.work_start or not cell.work_end:
+                return None, ValidationIssue('missing_work_time', f'{cell.role_name} / {cell.flight_no} 请填写完整岗位起止', cell.id)
+            return (parse_minutes(cell.work_start), parse_minutes(cell.work_end), 'exact'), None
+        relative = config.relative_timing if config else None
+        if relative is not None:
+            base = flight.window_start if relative['anchor'] == 'arrival' else flight.departure_time
+            if base is None:
+                return None, ValidationIssue('missing_relative_anchor', f'{cell.role_name} / {cell.flight_no} 缺少相对时间起降基准', cell.id)
+            start = parse_minutes(base) + relative['offsetMinutes']
+            return (start, start + relative['durationMinutes'], 'exact'), None
+        return (parse_minutes(flight.window_start), parse_minutes(flight.window_end), 'phase'), None
     if cell.role_name == '大件行李拦截' and window is not None:
         if window.get('timeBasis') == 'flight-window':
             return (parse_minutes(flight.window_start), parse_minutes(flight.window_end), 'exact'), None
@@ -524,6 +556,17 @@ class Scenario:
     coverage_priorities: tuple[tuple[str, str], ...] = ()
     dedicated_flight_protection: bool = True
     coverage_role_order: tuple[str, ...] = ()
+    # Missing rule versions belong to pre-rule examples and historical snapshots.
+    # Current workspaces always supply True; this is not a user setting.
+    regular_flight_required: bool = False
+    selected_flights_required: bool = False
+    flexible_task_release: bool = False
+    strict_task_intervals: bool = False
+    support_settings: dict | None = None
+    # None belongs to historical snapshots, which keep full-flight protection.
+    dedicated_support_threshold: int | None = None
+    # Internal rule version; historical snapshots keep their original contract.
+    dedicated_support_retention: bool = False
 
 
 @dataclass(frozen=True, order=True)
@@ -539,6 +582,128 @@ def task_flight_ids(task: Task) -> tuple[str, ...]:
 
 def task_dedicated_flight_ids(task: Task) -> tuple[str, ...]:
     return (task.exclusive_flight_ids or task_flight_ids(task)) if task.exclusive_same_flight else ()
+
+
+def validate_support_settings(value):
+    """A missing snapshot preserves the pre-support-mode contract."""
+    if value is None:
+        return None
+    if (not isinstance(value, dict) or set(value) - {'enabled', 'roles', 'allowSameFlightHandoffs'}
+            or not {'enabled', 'roles'} <= set(value)
+            or type(value['enabled']) is not bool or not isinstance(value['roles'], list)
+            or ('allowSameFlightHandoffs' in value and type(value['allowSameFlightHandoffs']) is not bool)):
+        raise ValueError('支援模式须有明确开关和岗位列表')
+    seen = set()
+    for row in value['roles']:
+        if (not isinstance(row, dict) or set(row) != {'flightNo', 'roleName'}
+                or any(not isinstance(v, str) or not v.strip() or v != v.strip() for v in row.values())):
+            raise ValueError('支援岗位须明确航班和岗位名称')
+        key = (row['flightNo'], row['roleName'])
+        if key in seen:
+            raise ValueError('同航班支援岗位不能重复')
+        seen.add(key)
+    return value
+
+
+def support_configuration(enabled=False, library=()):
+    return validate_support_settings({'enabled': enabled, 'allowSameFlightHandoffs': True, 'roles': [
+        {'flightNo': flight['flightNo'], 'roleName': role['roleName']}
+        for flight in library for role in flight.get('roles', ())
+        if role.get('supportRole', False) and role['roleName'] in flight.get('roleNames', ())]})
+
+
+def overlapping_flight_groups(scenario):
+    """Strict overlap is transitive; touching windows begin a new group."""
+    groups = []
+    for flight in sorted(scenario.flights, key=lambda f: (f.window_start, f.window_end, f.id)):
+        if not groups or flight.window_start >= groups[-1][1]:
+            groups.append([flight.window_start, flight.window_end, {flight.id}])
+        else:
+            groups[-1][1] = max(groups[-1][1], flight.window_end)
+            groups[-1][2].add(flight.id)
+    return groups
+
+
+def dedicated_support_threshold(value=2):
+    """Single owner of the maintained default and explicit value validation."""
+    if type(value) is not int or value < 0:
+        raise ValueError('重叠航班专人专岗支援阈值须为非负整数')
+    return value
+
+
+def dedicated_group_support_permitted(scenario, identity, other):
+    """Waive only the extra protection, within this flight's connected group."""
+    if scenario.dedicated_support_threshold is None:
+        return False
+    other_flights = set(task_flight_ids(other))
+    return bool(other_flights) and any(
+        identity in identities and len(identities) > scenario.dedicated_support_threshold
+        and other_flights <= identities
+        for _, _, identities in overlapping_flight_groups(scenario))
+
+
+def dedicated_support_retention_scopes(scenario):
+    """Source dedicated tasks and real other-flight tasks for each triggered flight."""
+    if not scenario.dedicated_support_retention or scenario.dedicated_support_threshold is None:
+        return ()
+    scopes = []
+    for _, _, identities in overlapping_flight_groups(scenario):
+        if len(identities) <= scenario.dedicated_support_threshold:
+            continue
+        for identity in sorted(identities):
+            sources = tuple(t.id for t in scenario.tasks if identity in task_dedicated_flight_ids(t))
+            others = tuple(t.id for t in scenario.tasks if (identities - {identity}).intersection(task_flight_ids(t)))
+            if sources and others:
+                scopes.append((identity, sources, others))
+    return tuple(scopes)
+
+
+def dedicated_support_retention_issues(scenario, assignments):
+    """Check actual distinct people, independently of solver witnesses or slot counts."""
+    issues = []
+    flights = {f.id: f.flight_no for f in scenario.flights}
+    members = {m.id: m.name for m in scenario.members}
+    for identity, sources, others in dedicated_support_retention_scopes(scenario):
+        source_members = {a.member_id for a in assignments if a.task_id in sources and a.member_id in members}
+        outgoing_members = {a.member_id for a in assignments if a.task_id in others}
+        if source_members and not source_members - outgoing_members:
+            related = tuple(dict.fromkeys((*sources, *(a.task_id for a in assignments
+                if a.member_id in source_members and a.task_id in others))))
+            names = '、'.join(members[m] for m in sorted(source_members))
+            issues.append(ValidationIssue('dedicated_support_retention',
+                f'{flights[identity]}至少须留一名专岗人员不参与同组其他航班；当前专岗人员（{names}）全部跨班支援',
+                related_task_ids=related))
+    return issues
+
+
+def support_group_conflict(scenario, first, second):
+    settings = scenario.support_settings
+    if not settings or not settings['enabled'] or first.id == second.id:
+        return None
+    first_flights, second_flights = task_flight_ids(first), task_flight_ids(second)
+    if settings.get('allowSameFlightHandoffs', False) and len(first_flights) == 1 and first_flights == second_flights:
+        return None  # Only this restriction is waived; ordinary handoff rules still apply.
+    rotations = {r.task_id: r for r in scenario.rotations}
+    a, b = rotations.get(first.id), rotations.get(second.id)
+    if (a and b and a.group_id == b.group_id and a.rotation_index is not None
+            and a.rotation_index == b.rotation_index):
+        return None  # Fragments of one shared turn are one actual job.
+    chosen = {(r['flightNo'], r['roleName']) for r in settings['roles']}
+    flights = {f.id: f for f in scenario.flights}
+    for source, other in ((first, second), (second, first)):
+        selected = {identity for identity in task_flight_ids(source)
+                    if identity in flights and (flights[identity].flight_no, source.role_id) in chosen}
+        if not selected:
+            continue
+        for start, end, identities in overlapping_flight_groups(scenario):
+            if selected.intersection(identities) and (
+                    identities.intersection(task_flight_ids(other))
+                    or not task_flight_ids(other) and start < other.end and other.start < end):
+                numbers = '、'.join(f.flight_no for f in scenario.flights if f.id in identities)
+                if settings.get('allowSameFlightHandoffs', False):
+                    return 'support_group_exclusive', f'支援模式：{source.role_id} 人员可在同一航班内正常衔接，不能再承担整组重叠航班（{numbers}）中其他航班的岗位或其他明确占用'
+                return 'support_group_exclusive', f'支援模式：{source.role_id} 已固定人员，在整组重叠航班（{numbers}）中只能承担一个任务，不能再兼任其他岗位'
+    return None
 
 
 COVERAGE_PRIORITIES = {'protect': '优先保岗', 'normal': '正常安排', 'leave-empty': '缺人时优先留空'}
@@ -675,6 +840,33 @@ def member_flight_participation(scenario: Scenario, assignments) -> dict[str, fr
     return {identity: frozenset(flights) for identity, flights in result.items()}
 
 
+def required_flight_members(scenario: Scenario) -> tuple[Member, ...]:
+    """Every normal attending regular worker; qualification never exempts them."""
+    return tuple(m for m in scenario.members if member_available(m) and not m.team_leader) if scenario.regular_flight_required else ()
+
+
+def minimum_flight_issues(scenario: Scenario, assignments) -> list[ValidationIssue]:
+    participation = member_flight_participation(scenario, assignments)
+    return [ValidationIssue('member_without_flight', f'{m.name}：当天参加排班，必须至少安排一个实际航班；当前为0班', member_id=m.id)
+            for m in required_flight_members(scenario) if not participation[m.id]]
+
+
+def required_selected_flights(scenario: Scenario) -> tuple[tuple[Member, Flight], ...]:
+    """Each checked flight is an actual duty, including for a team leader."""
+    if not scenario.selected_flights_required:
+        return ()
+    return tuple((member, flight) for member in scenario.members
+                 if member_available(member) and member.half_rest == 'selected-flights'
+                 for flight in scenario.flights if flight.flight_no in (member.work_flight_nos or ()))
+
+
+def selected_flight_issues(scenario: Scenario, assignments) -> list[ValidationIssue]:
+    participation = member_flight_participation(scenario, assignments)
+    return [ValidationIssue('selected_flight_missing',
+            f'{member.name}：已勾选{flight.flight_no}，必须在该航班安排至少一个实际岗位；当前未安排', member_id=member.id)
+            for member, flight in required_selected_flights(scenario) if flight.id not in participation[member.id]]
+
+
 def member_role_flight_counts(scenario: Scenario, assignments, role_ids=None) -> dict[tuple[str, str], int]:
     """Count each member/role/flight once, regardless of compatible duties or segments."""
     roles = tuple(dict.fromkeys(role_ids if role_ids is not None else (task.role_id for task in scenario.tasks)))
@@ -718,8 +910,29 @@ def flight_balance_members(scenario: Scenario) -> tuple[Member, ...]:
                  and not (scenario.balance_exempt_half_rest and m.half_rest))
 
 
-HALF_REST_MODES = (None, "early-finish", "late-start")
-HALF_REST_LABELS = {None: "不半休", "early-finish": "下午半休", "late-start": "上午半休"}
+# Retired values are accepted only to read and validate saved archives.
+ACTIVE_HALF_REST_MODES = (None, "selected-flights")
+HALF_REST_MODES = (*ACTIVE_HALF_REST_MODES, "early-finish", "late-start")
+HALF_REST_LABELS = {None: "不半休", "early-finish": "下午半休", "late-start": "上午半休", "selected-flights": "按航班选择"}
+
+
+def half_rest_preparation_issues(scenario: Scenario) -> list[ValidationIssue]:
+    return [ValidationIssue('retired_half_rest', f'{m.name}：旧半休方式已取消，请重新勾选可工作航班或取消半休', member_id=m.id)
+            for m in scenario.members if m.half_rest not in ACTIVE_HALF_REST_MODES] + [
+        ValidationIssue('empty_work_flights', f'{m.name}：普通人员当天至少安排一个航班，请至少勾选一个可工作航班', member_id=m.id)
+        for m in required_flight_members(scenario) if m.half_rest == 'selected-flights' and not m.work_flight_nos]
+
+
+def validate_work_flight_nos(mode, values, flight_nos=None):
+    if values is None and mode != 'selected-flights':
+        return None
+    if (mode != 'selected-flights' or not isinstance(values, (list, tuple))
+            or any(not isinstance(n, str) or not n.strip() or n != n.strip() for n in values)
+            or len(values) != len(set(values))):
+        raise ValueError('按航班半休须提供不重复的可工作航班列表')
+    if flight_nos is not None and set(values) - set(flight_nos):
+        raise ValueError('可工作航班不在当天航班中')
+    return tuple(values)
 
 
 def default_half_rest_settings():
@@ -732,9 +945,13 @@ def validate_half_rest_settings(value):
     return dict(value)
 
 
-def half_rest_period_violation(member: Member, task: Task) -> str | None:
+def half_rest_period_violation(member: Member, task: Task, scenario=None) -> str | None:
     """Check operational morning by task start, matching check-in's 06:00–12:00 rule."""
     morning = 360 <= task.start % 1440 < 720
+    if member.half_rest == 'selected-flights' and task_flight_ids(task):
+        flights = {f.id: f.flight_no for f in scenario.flights} if scenario else {}
+        if any(flights.get(identity) not in (member.work_flight_nos or ()) for identity in task_flight_ids(task)):
+            return '此人员未勾选本任务覆盖的全部航班，不能安排'
     if member.half_rest == "late-start" and morning:
         return "上午半休人员不得安排06:00至12:00前开始的岗位"
     if member.half_rest == "early-finish" and not morning:
@@ -866,7 +1083,7 @@ class ValidationIssue:
 
     @property
     def severity(self):
-        return 'warning' if self.code in {'coverage_order_unmet','continuation_chain_unmet'} else 'error'
+        return 'warning' if self.code in {'coverage_order_unmet','continuation_chain_unmet','task_release_time_unverified'} else 'error'
 
 
 @dataclass(frozen=True)
@@ -1071,9 +1288,15 @@ def default_handoff_preferences(flight_numbers, role_names):
 
 
 def validate_display_preferences(value):
-    if not isinstance(value, dict) or set(value) != {"layout", "zoom"} or value["layout"] not in {"flights", "matrix"} or type(value["zoom"]) is not int or not 70 <= value["zoom"] <= 140:
+    if (not isinstance(value, dict) or set(value) - {"layout", "zoom", "cellSize"}
+            or not {"layout", "zoom"} <= value.keys()
+            or value["layout"] not in {"flights", "matrix"}
+            or type(value["zoom"]) is not int or not 70 <= value["zoom"] <= 140):
         raise ValueError("表格设置需为按航班/原保障表，大小为70至140")
-    return value
+    cell_size = value.get("cellSize", 100)
+    if type(cell_size) is not int or not 80 <= cell_size <= 130:
+        raise ValueError("格内字体大小须为80至130")
+    return {"layout": value["layout"], "zoom": value["zoom"], "cellSize": cell_size}
 
 
 def phase_role_config(config: ImportedRoleConfig) -> ImportedRoleConfig:
@@ -1168,12 +1391,13 @@ def phase_handoff_options(day: ImportedDay) -> list[dict]:
 
 def task_timing_label(task: Task, scenario: Scenario | None = None) -> str:
     nature = " · 专人专岗" if task.exclusive_same_flight else " · 可兼任" if task.concurrent else ""
+    reused = '（接续沿用大件3）' if scenario and task_handoff_roles(scenario,task) != task_rule_roles(scenario,task) else ''
     if scenario and flexible_baggage_task(scenario,task):
         rotation=next(r for r in scenario.rotations if r.task_id==task.id)
-        return f'{task_rule_roles(scenario,task)[0]} · 灵活交接（参考 {format_minutes(rotation.segment_start)}—{format_minutes(rotation.segment_end)}）' + nature
+        return f'{task_rule_roles(scenario,task)[0]}{reused} · 灵活交接（参考 {format_minutes(rotation.segment_start)}—{format_minutes(rotation.segment_end)}）' + nature
     if task.timing_mode == "phase":
         return {"arrival": "接机环节", "boarding": "登机环节"}.get(task.service_stage, "全程保障") + nature
-    turn = f'{task_rule_roles(scenario,task)[0]} · ' if scenario and task.role_id=='大件行李拦截' else ''
+    turn = f'{task_rule_roles(scenario,task)[0]}{reused} · ' if scenario and task.role_id=='大件行李拦截' else ''
     return turn + f"{format_minutes(task.start)}—{format_minutes(task.end)}" + nature
 
 
@@ -1182,7 +1406,7 @@ def empty_work_rules():
 
 
 def default_baggage_window():
-    return dict(startBeforeMinutes=180,endBeforeMinutes=60,rotationMinutes=60,remainderToleranceMinutes=15,timeBasis='flight-window',handoffMode='flexible')
+    return dict(startBeforeMinutes=180,endBeforeMinutes=60,rotationMinutes=60,remainderToleranceMinutes=15,timeBasis='flight-window',handoffMode='flexible',twoPersonSecondRole='大件2')
 
 
 def flexible_baggage_task(scenario, task):
@@ -1258,8 +1482,8 @@ def validate_baggage_window(value):
     if value is None:
         return None
     required = {'startBeforeMinutes','endBeforeMinutes','rotationMinutes'}
-    if (not isinstance(value, dict) or not required <= set(value) or set(value) - required - {'remainderToleranceMinutes','timeBasis','handoffMode'}
-            or any(type(n) is not int for k,n in value.items() if k not in {'timeBasis','handoffMode'})
+    if (not isinstance(value, dict) or not required <= set(value) or set(value) - required - {'remainderToleranceMinutes','timeBasis','handoffMode','twoPersonSecondRole'}
+            or any(type(n) is not int for k,n in value.items() if k not in {'timeBasis','handoffMode','twoPersonSecondRole'})
             or not 0 <= value['endBeforeMinutes'] < value['startBeforeMinutes'] <= 1440
             or not 1 <= value['rotationMinutes'] <= 1440):
         raise ValueError('大件保障规则需0至1440分钟提前量，开检提前大于截载提前，轮值1至1440分钟')
@@ -1267,6 +1491,8 @@ def validate_baggage_window(value):
         raise ValueError('请选择大件按航班保障窗口或按提前量计算')
     if 'handoffMode' in value and value['handoffMode'] not in {'fixed','flexible'}:
         raise ValueError('大件交接方式须为固定轮换或按接续灵活交接')
+    if 'twoPersonSecondRole' in value and value['twoPersonSecondRole'] not in ('大件2','大件3'):
+        raise ValueError('两人大件第2人的接续设置须选择大件2或大件3')
     if 'remainderToleranceMinutes' in value and not 0 <= value['remainderToleranceMinutes'] <= 1440:
         raise ValueError('大件尾段宽限须为0至1440分钟的整数')
     return value
@@ -1481,6 +1707,21 @@ def task_rule_roles(scenario, task):
     return (f'大件{baggage_position(scenario,task) or 1}', task.role_id)
 
 
+def task_handoff_roles(scenario, task):
+    """Continuation identity only; physical turn rules and skills stay intact."""
+    roles = task_rule_roles(scenario, task)
+    window=(scenario.work_rules or {}).get('baggageWindow') or {}
+    if window.get('twoPersonSecondRole','大件2') != '大件3' or roles[0] != '大件2':
+        return roles
+    rotation = next((r for r in scenario.rotations if r.task_id == task.id), None)
+    if rotation:
+        turns = {r.rotation_index if r.rotation_index is not None else r.task_id
+                 for r in scenario.rotations if r.group_id == rotation.group_id}
+        if len(turns) == 2:
+            return ('大件3', task.role_id)
+    return roles
+
+
 def flow_source_rule(rows, field, role, flight_no):
     names=(role,'大件行李拦截') if is_baggage_turn_role(role) else (role,)
     for name in names:
@@ -1531,7 +1772,7 @@ def flow_flight_window(flight):
 def flow_preference(scenario, source):
     number = next((f.flight_no for f in scenario.flights if f.id == source.flight_id), None)
     return flow_source_rule(tuple(r for r in scenario.flow_preferences or () if r.get('mode')!='chain'),
-                            'arrivalRole', task_rule_roles(scenario,source)[0], number)
+                            'arrivalRole', task_handoff_roles(scenario,source)[0], number)
 
 
 def flow_chain_paths(scenario):
@@ -1552,16 +1793,18 @@ def flow_chain_instances(scenario):
                for r in scenario.flow_preferences or ())
     if not any(r[6]=='chain' and r[3] for r in rows):
         return ()
-    return _flow_chain_instances(scenario.flights,scenario.tasks,scenario.rotations,rows)
+    second_role=((scenario.work_rules or {}).get('baggageWindow') or {}).get('twoPersonSecondRole','大件2')
+    return _flow_chain_instances(scenario.flights,scenario.tasks,scenario.rotations,rows,second_role)
 
 
 @lru_cache(maxsize=64)
-def _flow_chain_instances(flights,tasks,rotations,rows):
+def _flow_chain_instances(flights,tasks,rotations,rows,second_role):
     preferences=tuple(dict(flightNo=f,arrivalRole=s,boardingRoles=list(t),enabled=e,
                           targetFlightScopes=dict(scopes),**({'targetFlightScopeList':list(scope_list)} if scope_list is not None else {}),
                           mode=mode,**({'id':identity} if identity else {}))
                       for f,s,t,e,scopes,scope_list,mode,identity in rows)
-    scene=Scenario('',flights,(),tasks,rotations=rotations,flow_preferences=preferences)
+    scene=Scenario('',flights,(),tasks,rotations=rotations,flow_preferences=preferences,
+                   work_rules={'baggageWindow':{'twoPersonSecondRole':second_role}})
     groups={}
     for row in preferences:
         if row['mode']=='chain':groups.setdefault(row.get('id',row['arrivalRole']),[]).append(row)
@@ -1569,7 +1812,7 @@ def _flow_chain_instances(flights,tasks,rotations,rows):
     for group in groups.values():
         for source in tasks:
             if source.required_count<1:continue
-            row=flow_source_rule(group,'arrivalRole',task_rule_roles(scene,source)[0],numbers.get(source.flight_id))
+            row=flow_source_rule(group,'arrivalRole',task_handoff_roles(scene,source)[0],numbers.get(source.flight_id))
             if not row or not row['enabled'] or not row['boardingRoles']:
                 continue
             index=next(i for i,r in enumerate(preferences) if r is row)
@@ -1578,7 +1821,7 @@ def _flow_chain_instances(flights,tasks,rotations,rows):
                 next_paths=[]
                 for path in paths:
                     for target in tasks:
-                        if target.required_count<1 or target in path or role not in task_rule_roles(scene,target):
+                        if target.required_count<1 or target in path or role not in task_handoff_roles(scene,target):
                             continue
                         if not flow_target_scope_allows(scene,path[-1],target,row,role):
                             continue
@@ -1595,7 +1838,7 @@ def flow_target_rank(scenario, source, target):
     row = flow_preference(scenario, source)
     if row and row['enabled'] and row.get('mode')!='chain':
         for index,role in enumerate(row['boardingRoles']):
-            if role in task_rule_roles(scenario,target) and flow_target_scope_allows(scenario, source, target, row,role):
+            if role in task_handoff_roles(scenario,target) and flow_target_scope_allows(scenario, source, target, row,role):
                 return index
     if any(any(a.id==source.id and b.id==target.id for a,b in zip(path,path[1:]))
            for _,path in flow_chain_paths(scenario)):
@@ -1713,7 +1956,8 @@ def flow_overlap_permitted(scenario, source, target):
     if (set(task_flight_ids(source)) & set(task_flight_ids(target))
             or len(task_flight_ids(source)) != 1 or len(task_flight_ids(target)) != 1
             or source.task_kind != 'mobile' or target.task_kind != 'mobile'
-            or source.timing_mode != 'phase' or target.timing_mode != 'phase'):
+            or (not scenario.strict_task_intervals
+                and (source.timing_mode != 'phase' or target.timing_mode != 'phase'))):
         return False
     row = flow_preference(scenario,source)
     if (row and row['enabled'] and target.role_id in row['boardingRoles']
@@ -1728,7 +1972,7 @@ def flow_overlap_permitted(scenario, source, target):
         row=scenario.flow_preferences[index]
         if any('earlier-overlap' in handoff_target_scopes(row,role)
                and flow_target_scope_allows(scenario,source,target,row,role)
-               for role in task_rule_roles(scenario,target)):
+               for role in task_handoff_roles(scenario,target)):
             return True
     return False
 
@@ -1755,7 +1999,7 @@ def flow_roles_connected(scenario, source, target):
                 if candidate.id in visited or candidate.required_count < 1:
                     continue
                 for role in row['boardingRoles']:
-                    if role not in task_rule_roles(scenario,candidate) or not flow_target_scope_allows(scenario,current,candidate,row,role):
+                    if role not in task_handoff_roles(scenario,candidate) or not flow_target_scope_allows(scenario,current,candidate,row,role):
                         continue
                     if not flow_continuation_direction(scenario,current,candidate):
                         continue
@@ -1778,10 +2022,14 @@ def task_handoff_key(source, target, service_date):
 
 def _later_flight_target(scenario, source, target):
     flights = {f.id:f for f in scenario.flights}
-    return (source.flight_id in flights and target.flight_id in flights
-        and source.flight_id != target.flight_id
-        and flights[source.flight_id].window_end < flights[target.flight_id].window_end
-        and source.start < target.end and target.start < source.end)
+    if source.flight_id not in flights or target.flight_id not in flights or source.flight_id == target.flight_id:
+        return False
+    source_flight, target_flight = flights[source.flight_id], flights[target.flight_id]
+    windows_overlap = (source_flight.window_start < target_flight.window_end
+                       and target_flight.window_start < source_flight.window_end)
+    task_intervals_overlap = source.start < target.end and target.start < source.end
+    overlap = windows_overlap if scenario.strict_task_intervals else task_intervals_overlap
+    return overlap and source_flight.window_end < target_flight.window_end
 
 
 def task_handoff_possible(scenario, source, target):
@@ -1849,6 +2097,51 @@ def work_rule_issues(scenario):
     return []
 
 
+def flexible_release_pair(scenario, first, second):
+    """Ordinary non-dedicated work releases on completion, not flight end.
+
+    Fixed support and fixed rotation blocks retain their actual occupancy.
+    Explicit separation/prohibitions are checked by task_pair_conflict first.
+    """
+    return (scenario.flexible_task_release
+            and not first.exclusive_same_flight and not second.exclusive_same_flight
+            and all(t.task_kind == 'mobile' or flexible_baggage_task(scenario, t)
+                    for t in (first, second)))
+
+
+def eligible_task_member(scenario, member, task):
+    rotation = next((r for r in scenario.rotations if r.task_id == task.id), None)
+    return (member_available(member) and has_role_qualification(member, task.role_id)
+            and half_rest_period_violation(member, task, scenario) is None
+            and member.available_from <= task.start
+            and (member.available_until is None or member.available_until >= task.end)
+            and (rotation is None or member.id in rotation.candidate_member_ids))
+
+
+def unfilled_task_release_reason(scenario, task, assignments):
+    """Explain unresolved release time only when no free eligible member exists."""
+    tasks = {t.id: t for t in scenario.tasks}
+    uncertain = False
+    for member in scenario.members:
+        if not eligible_task_member(scenario, member, task):
+            continue
+        occupied = [tasks[a.task_id] for a in assignments
+                    if a.member_id == member.id and a.task_id in tasks]
+        if any(t.id == task.id for t in occupied):
+            continue
+        conflicts = [task_pair_conflict(scenario, t, task) for t in occupied]
+        conflicts = [c for c in conflicts if c]
+        if not conflicts:
+            return None
+        uncertain |= any(code == 'phase_release_unknown' for code, _ in conflicts)
+    return '因缺乏实际岗位释放时间，跨航班时间冲突' if uncertain else None
+
+
+def current_schedule_issues(issues):
+    """Retire the flow-time notice without rewriting stored archive evidence."""
+    return [issue for issue in issues if issue['code'] != 'task_release_time_unverified']
+
+
 def task_pair_conflict(scenario: Scenario, first: Task, second: Task) -> tuple[str, str] | None:
     """One owner for time/phase/concurrency facts; callers never infer minutes.
 
@@ -1856,6 +2149,9 @@ def task_pair_conflict(scenario: Scenario, first: Task, second: Task) -> tuple[s
     Same-flight concurrent duties do not occupy an additional ordinary position.
     Pairwise checking keeps that permission from spreading to two ordinary duties.
     """
+    support_conflict = support_group_conflict(scenario, first, second)
+    if support_conflict:
+        return support_conflict
     shared_flights = set(task_flight_ids(first)).intersection(task_flight_ids(second))
     rotation_conflict=baggage_rotation_conflict(scenario,first,second)
     if rotation_conflict:
@@ -1872,10 +2168,25 @@ def task_pair_conflict(scenario: Scenario, first: Task, second: Task) -> tuple[s
         numbers = "、".join(f.flight_no for f in scenario.flights
                            if f.id in shared_flights.intersection(task_dedicated_flight_ids(dedicated)))
         return "exclusive_same_flight", f"{numbers} 的 {dedicated.role_id} 已开启同航班专岗专人，不能由同一人兼做该航班其他岗位"
+    if scenario.flexible_task_release:
+        for dedicated, other in ((first, second), (second, first)):
+            for identity in task_dedicated_flight_ids(dedicated):
+                if identity in task_flight_ids(other):
+                    continue  # Same-flight exclusivity was checked above.
+                flight = next((f for f in scenario.flights if f.id == identity), None)
+                if flight and flight.window_start < other.end and other.start < flight.window_end:
+                    if dedicated_group_support_permitted(scenario, identity, other):
+                        continue
+                    return 'dedicated_flight_overlap', f'{flight.flight_no} 的 {dedicated.role_id} 为专岗，须保障到航班结束，不能在该时段安排其他岗位'
     rule = work_pair_rule(scenario,first,second,'same-flight') if shared_flights else None
     if rule and rule['mode'] == 'separate':
         return 'role_separation', f'{first.role_id} 与 {second.role_id} 已设置必须分人，不能安排同一人员'
-    if scenario.flow_preferences is not None:
+    if scenario.strict_task_intervals and not shared_flights:
+        separation = _flow_hard_separation_conflict(scenario, first, second)
+        if separation:
+            return separation
+        return _task_interval_conflict(scenario, first, second)
+    if scenario.flow_preferences is not None or scenario.flexible_task_release:
         return _flow_task_pair_conflict(scenario, first, second, shared_flights, rule)
     return _legacy_task_pair_conflict(scenario, first, second, shared_flights, rule)
 
@@ -1896,8 +2207,8 @@ def _ordinary_phase_pair_permitted(scenario, first, second, same_flight):
     return first.timing_mode == second.timing_mode == 'phase' and arrival is not None and same_flight
 
 
-def _flow_task_pair_conflict(scenario, first, second, shared_flights, rule):
-    flights = {f.id: f for f in scenario.flights}
+def _flow_hard_separation_conflict(scenario, first, second):
+    shared_flights = set(task_flight_ids(first)).intersection(task_flight_ids(second))
     for source, target in ((first, second), (second, first)):
         later_rule = work_pair_rule(scenario, source, target, 'later-flight') if not shared_flights else None
         if later_rule and later_rule['mode'] == 'separate' and _later_flight_target(scenario, source, target):
@@ -1906,7 +2217,19 @@ def _flow_task_pair_conflict(scenario, first, second, shared_flights, rule):
             baggage_rule = work_pair_rule(scenario, source, target, 'after-baggage')
             if baggage_rule and baggage_rule['mode'] == 'separate':
                 return 'role_separation', '大件轮换与后续岗位已设置必须分人'
+    return None
+
+
+def _flow_task_pair_conflict(scenario, first, second, shared_flights, rule):
+    flights = {f.id: f for f in scenario.flights}
+    separation = _flow_hard_separation_conflict(scenario, first, second)
+    if separation:
+        return separation
+    if flexible_release_pair(scenario, first, second):
+        return None
     if not shared_flights and first.flight_id and second.flight_id:
+        if scenario.flexible_task_release:
+            return _task_interval_conflict(scenario, first, second)
         if flow_overlap_permitted(scenario,first,second) or flow_overlap_permitted(scenario,second,first):
             if scenario.minimum_transition_minutes:
                 label='重叠航班' if any('earlier-overlap' in (row.get('targetFlightScopeList') or row.get('targetFlightScopes',{}).values())
@@ -1970,7 +2293,13 @@ def _task_interval_conflict(scenario, first, second):
     same_flight = first.flight_id is not None and first.flight_id == second.flight_id
     arrival, boarding = (first, second) if first.service_stage == "arrival" and second.service_stage == "boarding" else (second, first) if second.service_stage == "arrival" and first.service_stage == "boarding" else (None, None)
     if overlaps:
-        suffix = "（环节范围尚未证明可以衔接；可补特殊实际时段）" if "phase" in (first.timing_mode, second.timing_mode) else ""
+        if (scenario.flexible_task_release and not scenario.strict_task_intervals and not same_flight
+                and 'phase' in (first.timing_mode, second.timing_mode)):
+            return 'phase_release_unknown', '因缺乏实际岗位释放时间，跨航班时间冲突；请核对岗位交接与明确占用时段'
+        suffix = ("（岗位未单独设置时段，按航班完整保障窗口占用）"
+                  if scenario.strict_task_intervals and "phase" in (first.timing_mode, second.timing_mode)
+                  else "（环节范围尚未证明可以衔接；可补特殊实际时段）"
+                  if "phase" in (first.timing_mode, second.timing_mode) else "")
         return "overlap", f"任务 {first.id} 与 {second.id} 冲突{suffix}"
     if not same_flight and first.flight_id and second.flight_id and scenario.minimum_transition_minutes:
         gap = min(abs(first.start - second.end), abs(second.start - first.end))
@@ -2017,6 +2346,10 @@ def preferred_mobile_handoffs(scenario):
 def flow_continuation_direction(scenario, source, target):
     """Task direction only; permission and hard conflicts are checked separately."""
     shared = set(task_flight_ids(source)) & set(task_flight_ids(target))
+    if scenario.strict_task_intervals and not shared:
+        # A real rotation can continue after its own end as well. Saved target
+        # scopes and the independent pair check still filter this edge.
+        return source.end <= target.start
     flights = {f.id: f for f in scenario.flights}
     if not shared and any(flights[a].window_end > flights[b].window_start
             for a in task_flight_ids(source) for b in task_flight_ids(target)
@@ -2173,6 +2506,10 @@ def validate_imported_day(day: ImportedDay) -> list[ValidationIssue]:
     resolve_attendance = compile_attendance_bounds(day)
     seen_attendance: set[str] = set()
     for entry in day.member_availability:
+        try:
+            validate_work_flight_nos(entry.half_rest, entry.work_flight_nos, (f.flight_no for f in day.flights))
+        except ValueError as error:
+            issues.append(ValidationIssue('invalid_work_flights', str(error)))
         if entry.member_name not in known_names:
             issues.append(ValidationIssue("unknown_attendance_member", f"出勤人员不在日表名单中：{entry.member_name}"))
         if entry.member_name in seen_attendance:

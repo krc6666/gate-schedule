@@ -19,7 +19,7 @@ def validate_library(library):
         if not isinstance(roles, list) or len(roles) != len({r["roleName"] for r in roles}):
             raise ValueError("模板岗位重复或无效")
         for role in roles:
-            if set(role) - {"roleName", "requiredCount", "workModeOverride", "workStart", "workEnd", "exclusiveSameFlight"}:
+            if set(role) - {"roleName", "requiredCount", "workModeOverride", "workStart", "workEnd", "exclusiveSameFlight", "supportRole"}:
                 raise ValueError("模板岗位字段无效")
             if not isinstance(role["roleName"], str) or not role["roleName"].strip():
                 raise ValueError("模板岗位名称不能为空")
@@ -30,6 +30,8 @@ def validate_library(library):
                 raise ValueError("模板岗位方式无效")
             if "exclusiveSameFlight" in role and type(role["exclusiveSameFlight"]) is not bool:
                 raise ValueError("模板岗位专人专岗必须为明确的是或否")
+            if 'supportRole' in role and type(role['supportRole']) is not bool:
+                raise ValueError('模板支援岗必须为明确的是或否')
             for key in ("workStart", "workEnd"):
                 if role.get(key):
                     parse_minutes(role[key])
@@ -56,6 +58,7 @@ def with_role_membership(state):
                 roles[name] = role
             role = roles[name]
             role.setdefault("exclusiveSameFlight", configs.get(name, {}).get("exclusiveSameFlight", False))
+            role.setdefault('supportRole', False)
 
 
 def seed_library(state):
@@ -98,6 +101,8 @@ def save_template(state, payload):
             supplied_roles[name] = role
     for name, role in supplied_roles.items():
         role.setdefault('exclusiveSameFlight', previous_roles.get(name, {}).get('exclusiveSameFlight', False))
+        if 'supportRole' in previous_roles.get(name, {}):
+            role.setdefault('supportRole', previous_roles[name]['supportRole'])
     library = [template if f["flightNo"] == number else f for f in state["flightLibrary"]]
     if not existing:
         library.append(template)

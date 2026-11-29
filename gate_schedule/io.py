@@ -3,10 +3,13 @@ from __future__ import annotations
 from .domain import ExternalSupportRequirement, Flight, Member, Rotation, Scenario, Task, parse_minutes, validate_balance_settings, default_team_leader_settings, validate_team_leader_settings
 
 
-from .domain import default_half_rest_settings, validate_half_rest_settings, validate_priority_flight_roles, validate_coverage_priorities, validate_coverage_role_order
+from .domain import default_half_rest_settings, validate_half_rest_settings, validate_priority_flight_roles, validate_coverage_priorities, validate_coverage_role_order, validate_work_flight_nos
+from .domain import validate_support_settings, dedicated_support_threshold
 
 
 def scenario_from_dict(data: dict) -> Scenario:
+    if 'dedicatedSupportRetention' in data and type(data['dedicatedSupportRetention']) is not bool:
+        raise ValueError('专岗留守规则版本须为布尔值')
     flights = tuple(
         Flight(
             id=item["id"],
@@ -56,6 +59,13 @@ def scenario_from_dict(data: dict) -> Scenario:
     return Scenario(
         service_date=data["serviceDate"],
         model_version=data.get("modelVersion", "phase-0"),
+        regular_flight_required=data.get('regularFlightRequired', False),
+        selected_flights_required=data.get('selectedFlightsRequired', False),
+        flexible_task_release=data.get('flexibleTaskRelease', False),
+        strict_task_intervals=data.get('strictTaskIntervals', False),
+        support_settings=validate_support_settings(data.get('supportSettings')),
+        dedicated_support_threshold=dedicated_support_threshold(data['dedicatedSupportThreshold']) if 'dedicatedSupportThreshold' in data else None,
+        dedicated_support_retention=data.get('dedicatedSupportRetention', False),
         minimum_transition_minutes=data.get("minimumTransitionMinutes", 0),
         release_policy=policy, phase_handoffs=tuple(tuple(pair) for pair in data.get("phaseHandoffs", ())),
         work_rules=data.get('workRules'), task_handoffs=tuple(data.get('taskHandoffs', ())),
@@ -77,6 +87,7 @@ def scenario_from_dict(data: dict) -> Scenario:
                 available_until=parse_minutes(item["availableUntil"]) if item.get("availableUntil") is not None else None,
                 team_leader=item.get("teamLeader", False),
                 status=item.get("status", "正常"), half_rest=item.get("halfRest"),
+                work_flight_nos=validate_work_flight_nos(item.get('halfRest'), item.get('workFlightNos')),
             )
             for item in data["members"]
         ),
@@ -109,6 +120,13 @@ def scenario_from_dict(data: dict) -> Scenario:
 
 def scenario_to_dict(scenario: Scenario) -> dict:
     return {
+        **({'regularFlightRequired': True} if scenario.regular_flight_required else {}),
+        **({'selectedFlightsRequired': True} if scenario.selected_flights_required else {}),
+        **({'flexibleTaskRelease': True} if scenario.flexible_task_release else {}),
+        **({'strictTaskIntervals': True} if scenario.strict_task_intervals else {}),
+        **({'supportSettings': scenario.support_settings} if scenario.support_settings is not None else {}),
+        **({'dedicatedSupportThreshold': scenario.dedicated_support_threshold} if scenario.dedicated_support_threshold is not None else {}),
+        **({'dedicatedSupportRetention': True} if scenario.dedicated_support_retention else {}),
         **({'workRules': scenario.work_rules} if scenario.work_rules is not None else {}),
         **({'taskHandoffs': list(scenario.task_handoffs)} if scenario.task_handoffs else {}),
         **({'dedicatedFlightProtection': True} if scenario.dedicated_flight_protection else {}),
@@ -133,7 +151,8 @@ def scenario_to_dict(scenario: Scenario) -> dict:
         ],
         "members": [
             {"id": item.id, "name": item.name, "eligibleRoleIds": sorted(item.eligible_role_ids),
-             "availableFrom": item.available_from, "availableUntil": item.available_until, "teamLeader": item.team_leader, "status": item.status, "halfRest": item.half_rest}
+             "availableFrom": item.available_from, "availableUntil": item.available_until, "teamLeader": item.team_leader, "status": item.status, "halfRest": item.half_rest,
+             **({'workFlightNos': list(item.work_flight_nos)} if item.work_flight_nos is not None else {})}
             for item in scenario.members
         ],
         "tasks": [

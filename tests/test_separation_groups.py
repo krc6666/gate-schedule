@@ -153,7 +153,7 @@ class SeparationGroupTests(unittest.TestCase):
 
     def test_export_empty_import_restart_use_and_old_file_keeps_groups(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()/'.tmp') as folder:
-            wb=Workbench(Path(folder)/'source.db');config=dict(day=relative_day(),rotationEnabled=True,rotationMinutes=60)
+            wb=Workbench(Path(folder)/'source.db');config=dict(day=relative_day(),rotationEnabled=True,rotationMinutes=60,peopleTeamLeaders={'甲':False,'乙':True})
             state=wb.execute(0,'import-complete-configuration',config);pid=state['selectedPlanId']
             for role in state['configuration']['roleConfigs']:
                 if role['roleName'] not in config['day']['roleNames']:

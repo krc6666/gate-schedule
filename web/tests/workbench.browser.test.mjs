@@ -62,7 +62,8 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     catch(error) { throw new Error(`${error.message}; ${await evaluate("document.querySelector('.run-error')?.textContent || document.querySelector('.dialog-error')?.textContent || document.querySelector('.app-message')?.textContent || document.body.textContent.slice(-2000)")}`); }
     await until(() => evaluate(`!document.querySelector('.schedule-progress[data-run-status="running"]') && document.querySelector('.save-state')?.textContent !== '正在保存…'`), "页面完成更新");
   };
-  const rerun = async ({keepDayCounts=false,keepDayConfig=false}={}) => { await until(()=>evaluate("!!document.querySelector('#solve-draft') && !document.querySelector('#solve-draft').disabled"),'排班入口就绪'); await click('#solve-draft'); await waitElement('#confirm-prepare'); if(keepDayCounts)await click('#prepare-keep-day-counts'); if(keepDayConfig)await click('#prepare-keep-day-config'); await mutate(() => click('#confirm-prepare')); };
+  const choosePreparedPeople = names => evaluate(`(()=>{const names=${JSON.stringify(names)};for(const input of document.querySelectorAll('[data-prepare-person][data-field="participating"]')){input.checked=names.includes(input.dataset.preparePerson);input.dispatchEvent(new Event('change',{bubbles:true}));}})()`);
+  const rerun = async ({keepDayCounts=false,keepDayConfig=false,participatingNames=null}={}) => { await until(()=>evaluate("!!document.querySelector('#solve-draft') && !document.querySelector('#solve-draft').disabled"),'排班入口就绪'); await click('#solve-draft'); await waitElement('#confirm-prepare'); if(keepDayCounts)await click('#prepare-keep-day-counts'); if(keepDayConfig)await click('#prepare-keep-day-config'); if(participatingNames)await choosePreparedPeople(participatingNames); await mutate(() => click('#confirm-prepare')); };
   const reloadPage = async () => { await evaluate('window.__reloadMarker=true'); await call('Page.reload'); await until(()=>evaluate('!window.__reloadMarker && !!document.querySelector(".wb-matrix")'),'新页面矩阵加载'); };
   const typeCell = (selector,text) => evaluate(`(() => {const el=document.querySelector(${JSON.stringify(selector)});el.focus();el.textContent=${JSON.stringify(text)};el.dispatchEvent(new InputEvent('input',{bubbles:true}));el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));})()`);
   const drag = (source,target) => evaluate(`(() => {const from=document.querySelector(${JSON.stringify(source)}),to=document.querySelector(${JSON.stringify(target)});if(!from||!to)throw Error('拖动元素不存在');const dt=new DataTransfer();from.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:dt}));to.dispatchEvent(new DragEvent('dragover',{bubbles:true,dataTransfer:dt,cancelable:true}));to.dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:dt,cancelable:true}));from.dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer:dt}));})()`);
@@ -114,7 +115,6 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
   await call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await call("Page.navigate", { url: baseUrl });
   await waitElement('[data-view="config"]');
-  if (!process.env.GATE_TEST_RELAXED_ONLY) {
   await t.test('A/B切换、空B独立建人、未保存保护、记住当前组和窄屏', async () => {
     const aBefore = await state();
     const switchGroup = async group => {
@@ -215,7 +215,8 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
   await click('[data-close-dialog]');
   assert.equal(await evaluate(`document.querySelector('[data-drop-ids]:not([data-drop-ids="[]"]) [data-edit-cell]').textContent`), '甲 / 乙', '多人在原表一格显示姓名');
   assert.equal(await evaluate('!!document.querySelector("#schedule-path, #path-person")'),false,'删除独立人员当天安排功能');
-  assert.equal(await evaluate('document.querySelectorAll(".view-root details, .view-root summary").length'),0,'排班页不使用折叠展示');
+  assert.deepEqual(await evaluate('[...document.querySelectorAll(".view-root details")].map(el=>el.id)'),['schedule-display-settings'],'排班页只折叠显示调节');
+  assert.equal(await evaluate('document.querySelector("#schedule-display-settings > summary").textContent'),'显示');
   assert.ok(await evaluate('document.querySelector("#people-overview table").getBoundingClientRect().height>0'));
   assert.ok(await evaluate('document.querySelector("#clear-draft").getBoundingClientRect().height>0'),'原更多操作直接可见');
   await click('#previous-schedule');
@@ -229,6 +230,8 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     const basis=day.cells.find(c=>c.roleName==='接机1');
     day.flights.push({...day.flights[0],id:'smart-other',flightNo:'OTHER'});
     day.cells.push(...day.cells.filter(c=>c.flightId===basis.flightId).map((c,i)=>({...c,id:c.roleName==='接机1'?'smart-other-cell':`smart-other-${i}`,flightId:'smart-other',flightNo:'OTHER',requiredCountOverride:c.roleName==='接机1'?1:0})));
+    const board=day.cells.find(c=>c.flightId===basis.flightId&&c.roleName==='登机主验');
+    board.requiredCountOverride=1;
     const command=async(action,payload)=>{
       const result=await fetch(`${baseUrl}/api/workspace/command`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,payload,planId:original.id,expectedRevision:(await state()).revision})});
       assert.ok(result.ok,await result.text());
@@ -236,17 +239,18 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     await command('save-input',{day});
     await command('edit-cell',{cellId:basis.id,text:'甲/乙'});
     await command('edit-cell',{cellId:'smart-other-cell',text:'丙'});
+    await command('edit-cell',{cellId:board.id,text:'丁'});
     assert.equal((await current()).valid,true,JSON.stringify((await current()).issues));
     await reloadPage();
     await click('[data-cell-id="smart-other-cell"] .schedule-name');
     await waitElement(`#schedule-candidate-menu [data-candidate-id="${people[0].id}"]`);
-    assert.match(await evaluate(`document.querySelector('#schedule-candidate-menu [data-candidate-id="${people[0].id}"]').textContent`),/冲突/);
+    assert.match(await evaluate(`document.querySelector('#schedule-candidate-menu [data-candidate-id="${people[0].id}"]').textContent`),/报警|冲突/);
     await click('[data-close-picker]');
     await mutate(()=>typeCell('[data-cell-text="smart-other-cell"]','甲'));
     assert.equal(await evaluate("document.querySelectorAll('.schedule-cell-issue').length"),2,'冲突的两个格子均标红');
     assert.equal(await evaluate("document.querySelectorAll('.schedule-cell-conflict').length"),2,'冲突双方使用红色状态');
     assert.ok(await evaluate("document.querySelector('.cell-warning').getBoundingClientRect().height<=17"),'格角报警不被通用按钮样式放大');
-    await click('[data-issue-tasks]');
+    await click('[data-issue-tasks*="smart-other"]');
     assert.equal(await evaluate("document.querySelectorAll('.issue-focused').length"),2,'冲突说明能同时定位双方');
     assert.match(await evaluate("document.querySelector('.manual-feedback').textContent"),/甲|冲突/);
     await mutate(()=>click('#undo-move'));assert.equal((await current()).valid,true);
@@ -258,7 +262,7 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
   {
   const smartCell='[data-drop-ids]:not([data-drop-ids="[]"]) [data-cell-text]';
   const smartBefore=(await current()).draft;
-  assert.ok(await evaluate("document.querySelector('.cell-pick-button').getBoundingClientRect().height<=20"),'格旁选人保持简洁小按钮');
+  assert.ok(await evaluate("document.querySelector('.cell-pick-button').getBoundingClientRect().height<=24"),'格旁选人使用固定的小型触控按钮');
   const focusText=async text=>{
     await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(smartCell)});e.focus();const r=document.createRange();r.selectNodeContents(e);const s=getSelection();s.removeAllRanges();s.addRange(r);})()`);
     await call('Input.insertText',{text});
@@ -330,10 +334,11 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
   const beforeUnknown=(await state()).revision;
   await focusText('甲/丙丙');await waitElement('.candidate-preview .text-danger');
   await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
-  await until(()=>evaluate("!!document.querySelector('.app-message[role=alert]')"),'未知姓名错误');
-  assert.equal((await state()).revision,beforeUnknown,'未知姓名不写库');
-  assert.match(await evaluate(`document.querySelector(${JSON.stringify(smartCell)}).textContent`),/丙丙/,'错误输入保留');
-  assert.match(await evaluate("document.querySelector('.app-message').textContent"),/丙/,'提供已有姓名建议');
+  await until(async()=>(await state()).revision>beforeUnknown,'手填文字保存');
+  assert.ok(!(await state()).people.some(p=>p.name==='丙丙'),'名单外文字不创建人员');
+  assert.ok(Object.values((await current()).cellNotes).flat().includes('丙丙'));
+  assert.match(await evaluate(`document.querySelector(${JSON.stringify(smartCell)}).textContent`),/丙丙/,'名单外文字保留');
+  await mutate(()=>click('#undo-move'));
   await evaluate(`document.querySelector(${JSON.stringify(smartCell)}).dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
   const beforeDelayed=(await state()).revision;
   await evaluate("window.__pendingCandidateRequests=[];window.__candidateFetch=window.fetch;window.fetch=(url,options)=>String(url).includes('/candidates/')?new Promise((resolve,reject)=>window.__pendingCandidateRequests.push(()=>window.__candidateFetch(url,options).then(resolve,reject))):window.__candidateFetch(url,options)");
@@ -355,10 +360,20 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
   await click('[data-close-picker]');
   assert.ok(await evaluate('document.querySelector("#people-overview table").getBoundingClientRect().height>0'));
   assert.match(await evaluate("document.querySelector('#people-overview').textContent"),/AK151/);
-  await mutate(()=>value('#schedule-zoom','120'));await evaluate("document.querySelector('#schedule-zoom').dispatchEvent(new Event('input'))");
-  assert.equal(await evaluate("document.querySelector('[data-zoom-sheet] table').style.fontSize"),'120%');
-  assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-zoom-sheet] table')).zoom"),'1.2','表格的姓名、网格和行高一起缩放');
-  await mutate(()=>click('#reset-zoom'));
+  await click('#schedule-display-settings>summary');
+  await mutate(()=>click('[data-display-adjust="zoom:+10"]'));await mutate(()=>click('[data-display-adjust="zoom:+10"]'));
+  await mutate(()=>click('[data-display-adjust="cellSize:+10"]'));await mutate(()=>click('[data-display-adjust="cellSize:+10"]'));
+  assert.equal((await state()).displayPreferences.zoom,120);
+  assert.equal((await state()).displayPreferences.cellSize,120);
+  assert.equal(await evaluate("document.querySelector('[data-display-value=zoom]').textContent"),'120%');
+  assert.equal(await evaluate("document.querySelector('[data-display-value=cellSize]').textContent"),'120%');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-zoom-sheet] table')).zoom"),'1.2','整表缩放单独生效');
+  assert.equal(await evaluate("document.querySelector('[data-zoom-sheet] table').style.getPropertyValue('--schedule-cell-font-scale')"),'1.2','格内字号独立生效');
+  const controls=await evaluate("(()=>{const cell=document.querySelector('th.flight-role'),addButton=cell.querySelector('.cell-pick-button'),add=addButton.getBoundingClientRect(),clear=cell.querySelector('[data-clear-position]').getBoundingClientRect();return {add:{x:add.x,y:add.y,width:add.width},clear:{x:clear.x,y:clear.y,width:clear.width},cell:{x:cell.getBoundingClientRect().x,width:cell.getBoundingClientRect().width}}})()");
+  assert.ok(controls.add.width>0&&controls.clear.width>0);
+  assert.ok(controls.add.x<controls.clear.x&&controls.clear.x+controls.clear.width<controls.cell.x+controls.cell.width,'新增与清空按钮固定于格内两侧');
+  await mutate(()=>click('[data-display-adjust="zoom:reset"]'));
+  await mutate(()=>click('[data-display-adjust="cellSize:reset"]'));
   await click('[data-view="flights"]');await evaluate("document.querySelector('#weekly-flights').open=true");
   await value('#weekly-day','0');await value('[data-weekly-flight="AK151"]',true,true);
   await mutate(()=>click('#save-weekly-flights'));
@@ -368,6 +383,17 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
   await click('[data-view="schedule"]');
 
   }
+  // This archive/restore example has two arrival slots and alternate workers
+  // 甲/丙. Make those two explicitly optional leaders; 丁 has no arrival duty.
+  for(const person of people.filter(p=>['甲','丙'].includes(p.name))){
+    const saved=await fetch(`${baseUrl}/api/workspace/command`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save-person',payload:{...person,teamLeader:true},expectedRevision:(await state()).revision})});
+    assert.ok(saved.ok,await saved.text());
+  }
+  const archiveDay=structuredClone((await current()).day);
+  for(const entry of archiveDay.memberAvailability)entry.participating=['甲','乙','丙'].includes(entry.memberName);
+  const attendanceSaved=await fetch(`${baseUrl}/api/workspace/command`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save-input',payload:{day:archiveDay},planId:(await current()).id,expectedRevision:(await state()).revision})});
+  assert.ok(attendanceSaved.ok,await attendanceSaved.text());
+  await reloadPage();
   const manualPlan = await current();
   await rerun();
   assert.equal((await current()).id, manualPlan.id);
@@ -673,11 +699,11 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
   assert.equal((await current()).draft.filter(a=>a.taskId===twoTask.id).length,1,'直接打字的未完成草稿刷新保留');
   await mutate(()=>typeCell(inputCell,text));
   const beforeUnknown = await state();
-  await typeCell(inputCell,'不存在的姓名');
-  await until(()=>evaluate("document.querySelector('.app-message')?.textContent.includes('未找到当天人员')"),'未知姓名提示');
-  assert.deepEqual(await state(),beforeUnknown,'未知姓名不写、不授资格');
-  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(inputCell)}).textContent`),'不存在的姓名','失败保留输入供纠正');
-  await evaluate(`document.querySelector(${JSON.stringify(inputCell)}).dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+  await mutate(()=>typeCell(inputCell,'不存在的姓名'));
+  assert.deepEqual((await current()).cellNotes[twoCell.id],['不存在的姓名'],'名单外文字保存但不授资格');
+  assert.deepEqual((await state()).people,beforeUnknown.people);
+  assert.match(await evaluate(`document.querySelector(${JSON.stringify(inputCell)}).textContent`),/不存在的姓名/);
+  await mutate(()=>typeCell(inputCell,text));
 
   const sourceMember = twoOriginal[0].memberId;
   const partner = twoOriginal[1].memberId;
@@ -1156,7 +1182,8 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     await click('[data-view="config"]');assert.equal(await evaluate('document.querySelectorAll("[data-flow-rule]").length'),0);assert.deepEqual((await state()).handoffPreferences,prefs);
     await click('[data-view="schedule"]');
     if ((await state()).displayPreferences.layout !== 'matrix') await mutate(()=>click('#toggle-schedule-layout'));
-    await mutate(()=>value('#schedule-zoom','120'));
+    await click('#schedule-display-settings>summary');
+    await mutate(()=>click('[data-display-adjust="zoom:+10"]'));await mutate(()=>click('[data-display-adjust="zoom:+10"]'));
     assert.equal((await state()).displayPreferences.zoom,120);
     await click('[data-view="config"]');
     await evaluate('document.querySelector(".config-collapsible").open=true');
@@ -1169,7 +1196,7 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     const migratedTemplate=config.flightLibrary.find(f=>f.flightNo==='TEST101');
     assert.ok(migratedTemplate.roleNames.includes('临时引导岗'),'Excel带出本航班岗位成员');
     assert.deepEqual(config.handoffPreferences,prefs);
-    assert.deepEqual(config.displayPreferences,{layout:'matrix',zoom:120});
+    assert.deepEqual(config.displayPreferences,{layout:'matrix',zoom:120,cellSize:100});
     const daily = await current();
     assert.equal(config.dayOverrides.settings.rotationEnabled ?? config.rotationEnabled, daily.rotationEnabled);
     assert.equal(config.dayOverrides.settings.rotationMinutes ?? config.rotationMinutes, daily.rotationMinutes);
@@ -1186,9 +1213,11 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     assert.equal((await current()).rotationMinutes,daily.rotationMinutes);
     await reloadPage();
     assert.deepEqual((await state()).flightLibrary.find(f=>f.flightNo==='TEST101').roleNames,migratedTemplate.roleNames,'空库导入并重启保留各航班岗位');
-    assert.deepEqual((await state()).displayPreferences,{layout:'matrix',zoom:120});
-    assert.equal(await evaluate('document.querySelector("#schedule-zoom").value'),'120');
-    assert.equal(await evaluate('document.querySelector("[data-zoom-sheet] table").style.fontSize'),'120%');
+    assert.deepEqual((await state()).displayPreferences,{layout:'matrix',zoom:120,cellSize:100});
+    await click('[data-view="schedule"]');
+    await click('#schedule-display-settings>summary');
+    assert.equal(await evaluate('document.querySelector("[data-display-value=zoom]").textContent'),'120%');
+    assert.equal(await evaluate('document.querySelector("[data-display-value=cellSize]").textContent'),'100%');
     await click('[data-view="config"]');assert.equal(await evaluate('document.querySelectorAll("[data-flow-rule]").length'),0);
     await click('[data-view="rules"]');
     assert.equal(await evaluate(`document.querySelector('${source} [data-flow-target]').value`),'登机人证核对/队伍秩序维护');
@@ -1432,7 +1461,7 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     }
     await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
   });
-  await t.test('资质全选独立草稿；上午下午半休、取消重排、新日清空与规则保存', async()=>{
+  await t.test('资质全选独立草稿；旧半休迁移、取消重排、新日清空与规则保存', async()=>{
     await click('[data-view="statistics"]');await waitElement('#save-duty-settings');
     const revision=(await state()).revision;
     await click('[data-duty-select-all="dutyMemberIds"]');
@@ -1444,21 +1473,31 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     const roster=(await state()).dutyRoster;
     assert.equal(roster.dutyMemberIds.length,roster.standbyMemberIds.length);
     assert.ok(roster.dutyMemberIds.length>=2);
-    const config=JSON.parse(execFileSync(python,['-B','-c','import json;from tests.test_balance_workflow import small_configuration;c=small_configuration(None);c["day"]["serviceDate"]="2042-02-02";c["day"]["flights"][1].update(windowStart="14:00",windowEnd="15:00");print(json.dumps(c))'],{cwd:repo,windowsHide:true,encoding:'utf8'}));
+    const config=JSON.parse(execFileSync(python,['-B','-c','import json;from tests.test_balance_workflow import small_configuration;c=small_configuration(None);c["day"]["serviceDate"]="2042-02-02";c["day"]["flights"][1].update(windowStart="14:00",windowEnd="15:00");c["day"]["memberAvailability"][0]["halfRest"]="late-start";c["day"]["memberAvailability"][1]["halfRest"]="early-finish";print(json.dumps(c))'],{cwd:repo,windowsHide:true,encoding:'utf8'}));
+    config.peopleTeamLeaders={'甲':false,'乙':false};
     let pid;
     const command=async(action,payload={})=>{const response=await fetch(`${baseUrl}/api/workspace/command`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,payload,planId:pid,expectedRevision:(await state()).revision})});assert.ok(response.ok,await response.clone().text());return response.json();};
     pid=(await command('import-complete-configuration',config)).selectedPlanId;
     for(const r of (await state()).configuration.roleConfigs)if(r.roleName!=='接机1')await command('save-role',{roleName:r.roleName,requiredCount:0});
     await reloadPage();await click('[data-view="schedule"]');
     await click('#configure-half-rest');await waitElement('[data-half-rest-person="甲"]');
+    // Earlier import examples leave other staff in the catalogue. Only the
+    // two workers in this small fixture attend these two flight positions.
+    await choosePreparedPeople(['甲','乙']);
     assert.ok(await evaluate('document.querySelector("#half-rest-selector").open'));
-    await value('[data-half-rest-person="甲"]',true,true);await value('[data-half-rest-mode="甲"]','late-start');
-    await value('[data-half-rest-person="乙"]',true,true);
+    assert.equal(await evaluate('document.querySelectorAll("[data-half-rest-mode]").length'),0);
+    assert.match(await evaluate('document.querySelector("#half-rest-selector").textContent'),/旧半休方式已取消/);
+    const beforeLegacy=await current();await click('#confirm-prepare');
+    assert.match(await evaluate('document.querySelector(".dialog-error").textContent'),/重新勾选/);
+    assert.deepEqual((await current()).day,beforeLegacy.day);
+    await value('[data-half-rest-person="甲"]',true,true);await value('[data-work-flight-person="甲"][data-work-flight-no="F1"]',true,true);
+    await value('[data-half-rest-person="乙"]',true,true);await value('[data-work-flight-person="乙"][data-work-flight-no="F0"]',true,true);
     await click('[data-close-dialog]');
-    assert.ok((await current()).day.memberAvailability.every(a=>!a.halfRest),'取消不改当前表');
+    assert.deepEqual((await current()).day,beforeLegacy.day,'取消不改旧日表');
     await click('#configure-half-rest');
-    await value('[data-half-rest-person="甲"]',true,true);await value('[data-half-rest-mode="甲"]','late-start');
-    await value('[data-half-rest-person="乙"]',true,true);
+    await choosePreparedPeople(['甲','乙']);
+    await value('[data-half-rest-person="甲"]',true,true);await value('[data-work-flight-person="甲"][data-work-flight-no="F1"]',true,true);
+    await value('[data-half-rest-person="乙"]',true,true);await value('[data-work-flight-person="乙"][data-work-flight-no="F0"]',true,true);
     for(const width of [1440,390]){
       await call('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:false});
       assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'));
@@ -1466,9 +1505,9 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     }
     await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
     await mutate(()=>click('#confirm-prepare'));pid=(await state()).selectedPlanId;
-    let p=await current();assert.ok(p.valid);assert.deepEqual(p.day.memberAvailability.filter(a=>a.halfRest).map(a=>a.halfRest),['late-start','early-finish']);
-    assert.match(await evaluate('document.querySelector(".half-rest-summary").textContent'),/甲（上午半休）.*乙（下午半休）/);
-    await rerun();assert.deepEqual((await current()).day.memberAvailability.filter(a=>a.halfRest).map(a=>a.halfRest),['late-start','early-finish']);
+    let p=await current();assert.ok(p.valid);assert.deepEqual(p.day.memberAvailability.filter(a=>a.halfRest).map(a=>a.halfRest),['selected-flights','selected-flights']);
+    assert.match(await evaluate('document.querySelector(".half-rest-summary").textContent'),/甲（勾选航班：F1）.*乙（勾选航班：F0）/);
+    await rerun();assert.deepEqual((await current()).day.memberAvailability.filter(a=>a.halfRest).map(a=>a.halfRest),['selected-flights','selected-flights']);
     await mutate(()=>typeCell('[data-cell-id="c0"] [data-cell-text]','甲'));
     assert.ok((await current()).issues.some(i=>i.code==='half_rest_period'));assert.equal(await evaluate('document.querySelector("#archive-only").disabled'),false);
     await mutate(()=>click('#undo-move'));
@@ -1485,22 +1524,112 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     await click('[data-view="schedule"]');await click('#configure-half-rest');
     await value('[data-half-rest-person="甲"]',false,true);await value('[data-half-rest-person="乙"]',false,true);
     await mutate(()=>click('#confirm-prepare'));assert.ok((await current()).day.memberAvailability.every(a=>!a.halfRest));
-    await click('#configure-half-rest');await value('[data-half-rest-person="甲"]',true,true);await value('[data-half-rest-mode="甲"]','late-start');
+    await click('#configure-half-rest');await value('[data-half-rest-person="甲"]',true,true);await value('[data-work-flight-person="甲"][data-work-flight-no="F1"]',true,true);
     await click('#prepare-no-flights');await value('[data-prepare-flight="f0"]',true,true);
-    await mutate(()=>click('#confirm-prepare'));assert.ok((await current()).valid);
-    assert.match(await evaluate('document.querySelector(".half-rest-summary").textContent'),/甲（上午半休，当天无安排，保留休息）/);
+    const beforeEmpty=await current();await click('#confirm-prepare');
+    assert.match(await evaluate('document.querySelector(".dialog-error").textContent'),/甲.*至少勾选/);
+    assert.deepEqual((await current()).day,beforeEmpty.day);await click('[data-close-dialog]');
 
   });
-  }
+  await t.test('普通出勤每天至少一班：空选拦截、实际覆盖、分队长零班与人工破坏', async()=>{
+    const config=JSON.parse(execFileSync(python,['-B','-c','import json;from tests.test_balance_workflow import small_configuration;c=small_configuration(None);c["day"]["serviceDate"]="2063-02-02";print(json.dumps(c))'],{cwd:repo,windowsHide:true,encoding:'utf8'}));
+    config.peopleTeamLeaders={'甲':false,'乙':false};
+    let pid;
+    const command=async(action,payload={})=>{const response=await fetch(`${baseUrl}/api/workspace/command`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,payload,planId:pid,expectedRevision:(await state()).revision})});assert.ok(response.ok,await response.clone().text());return response.json();};
+    pid=(await command('import-complete-configuration',config)).selectedPlanId;
+    for(const r of (await state()).configuration.roleConfigs)if(r.roleName!=='接机1')await command('save-role',{roleName:r.roleName,requiredCount:0});
+    await reloadPage();await click('[data-view="schedule"]');await rerun({participatingNames:['甲','乙']});
+    assert.equal(new Set((await current()).draft.map(a=>a.memberId)).size,2);
+    await click('#configure-half-rest');await value('[data-half-rest-person="乙"]',true,true);
+    const before=await current();await click('#confirm-prepare');
+    assert.match(await evaluate('document.querySelector(".dialog-error").textContent'),/乙.*至少勾选/);
+    assert.deepEqual((await current()).day,before.day);
+    await value('[data-work-flight-person="乙"][data-work-flight-no="F1"]',true,true);
+    await mutate(()=>click('#confirm-prepare'));assert.equal((await current()).valid,true);
+    const leader=(await state()).people.find(p=>p.name==='甲');
+    await command('save-person',{...leader,teamLeader:true});await reloadPage();
+    await click('#configure-half-rest');await value('[data-half-rest-person="甲"]',true,true);
+    await click('[data-work-flight-clear="甲"]');await click('[data-work-flight-all="乙"]');
+    assert.match(await evaluate('document.querySelector("[data-work-flight-panel=甲]").textContent'),/分队长允许零航班/);
+    await mutate(()=>click('#confirm-prepare'));
+    let p=await current();assert.equal(p.valid,true);assert.ok(p.draft.every(a=>a.memberId!==leader.id));
+    await click('#configure-half-rest');await value('[data-half-rest-person="甲"]',false,true);await mutate(()=>click('#confirm-prepare'));
+    await mutate(()=>typeCell('[data-cell-id="c0"] [data-cell-text]','甲'));
+    await mutate(()=>typeCell('[data-cell-id="c1"] [data-cell-text]','甲'));
+    p=await current();assert.equal(p.valid,false);assert.ok(p.issues.some(i=>i.code==='member_without_flight'));
+    assert.match(await evaluate('document.querySelector("#schedule-issues").textContent'),/乙.*至少安排一个实际航班/);
+    await reloadPage();assert.ok((await current()).issues.some(i=>i.code==='member_without_flight'));
+    for(const width of [1440,390]){
+      await call('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:false});
+      const shot=await call('Page.captureScreenshot',{format:'png'});await writeFile(join(temporaryRoot,`minimum-flight-${width}.png`),Buffer.from(shot.data,'base64'));
+    }
+    await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+  });
+  await t.test('按航班半休：勾选范围、全选清空、取消、重排、重开及当天入口保存', async()=>{
+    const config=JSON.parse(execFileSync(python,['-B','-c','import json;from tests.test_balance_workflow import small_configuration;c=small_configuration(None);c["day"]["serviceDate"]="2043-02-02";print(json.dumps(c))'],{cwd:repo,windowsHide:true,encoding:'utf8'}));
+    config.peopleTeamLeaders={'甲':false,'乙':false};
+    let pid;
+    const command=async(action,payload={})=>{const response=await fetch(`${baseUrl}/api/workspace/command`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,payload,planId:pid,expectedRevision:(await state()).revision})});assert.ok(response.ok,await response.clone().text());return response.json();};
+    pid=(await command('import-complete-configuration',config)).selectedPlanId;
+    for(const r of (await state()).configuration.roleConfigs)if(r.roleName!=='接机1')await command('save-role',{roleName:r.roleName,requiredCount:0});
+    await reloadPage();await click('[data-view="schedule"]');await click('#configure-half-rest');
+    await choosePreparedPeople(['甲','乙']);
+    await value('[data-half-rest-person="甲"]',true,true);
+    assert.equal(await evaluate('document.querySelectorAll("[data-half-rest-mode]").length'),0);
+    await click('[data-work-flight-all="甲"]');
+    assert.equal(await evaluate('[...document.querySelectorAll("[data-work-flight-person=甲]")].filter(i=>i.checked).length'),2);
+    await click('[data-work-flight-clear="甲"]');
+    await value('[data-work-flight-person="甲"][data-work-flight-no="F1"]',true,true);
+    await click('[data-close-dialog]');assert.ok((await current()).day.memberAvailability.every(a=>!a.halfRest));
+    await click('#configure-half-rest');await value('[data-half-rest-person="甲"]',true,true);
+    await choosePreparedPeople(['甲','乙']);
+    await value('[data-work-flight-person="甲"][data-work-flight-no="F1"]',true,true);
+    await value('[data-half-rest-person="乙"]',true,true);
+    await value('[data-work-flight-person="乙"][data-work-flight-no="F0"]',true,true);
+    for(const width of [1440,390]){
+      await call('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:false});
+      await evaluate('document.querySelector("#half-rest-selector").scrollIntoView({block:"start"})');
+      assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'));
+      const shot=await call('Page.captureScreenshot',{format:'png'});await writeFile(join(temporaryRoot,`work-flight-selection-${width}.png`),Buffer.from(shot.data,'base64'));
+    }
+    await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+    await mutate(()=>click('#confirm-prepare'));pid=(await state()).selectedPlanId;
+    assert.ok((await current()).valid);
+    assert.deepEqual((await current()).day.memberAvailability.filter(a=>['甲','乙'].includes(a.memberName)).map(a=>a.workFlightNos),[['F1'],['F0']]);
+    assert.match(await evaluate('document.querySelector(".half-rest-summary").textContent'),/甲（勾选航班：F1）.*乙（勾选航班：F0）/);
+    await click('#share-html');
+    const exported=await until(async()=>{try{return await readFile(join(directory,'downloads','登机口班表-2043-02-02.html'),'utf8');}catch{return false;}},'允许航班HTML下载');
+    assert.match(exported,/甲（勾选航班：F1）.*乙（勾选航班：F0）/);
+    await evaluate('window.__restImageTexts=[];const original=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){window.__restImageTexts.push(String(text));return original.call(this,text,...args)}');
+    await click('#share-png');
+    await until(async()=>{try{return (await readFile(join(directory,'downloads','登机口班表-2043-02-02.png'))).subarray(1,4).toString()==='PNG';}catch{return false;}},'允许航班图片下载');
+    assert.match(await evaluate('window.__restImageTexts.join("")'),/甲（勾选航班：F1）.*乙（勾选航班：F0）/);
+    await reloadPage();await click('#configure-half-rest');
+    assert.equal(await evaluate('document.querySelector("[data-work-flight-person=甲][data-work-flight-no=F1]").checked'),true);
+    await mutate(()=>click('#confirm-prepare'));assert.ok((await current()).valid);
+    await click('#archive-next');assert.ok(await evaluate('[...document.querySelectorAll("[data-half-rest-person]")].every(i=>!i.checked)'));
+    await click('[data-close-dialog]');
+    await click('[data-view="flights"]');await waitElement('[data-attendance-half-rest="甲"]');
+    assert.deepEqual(await evaluate('[...document.querySelector("[data-attendance-half-rest=甲]").options].map(o=>o.value)'),['','selected-flights']);
+    await click('[data-work-flight-clear="甲"]');await value('[data-work-flight-person="乙"][data-work-flight-no="F0"]',true,true);await mutate(()=>click('#save-preparation'));
+    assert.deepEqual((await current()).day.memberAvailability[0].workFlightNos,[]);
+    assert.equal((await current()).valid,false);
+    await click('[data-view="schedule"]');await click('#configure-half-rest');await click('#confirm-prepare');
+    assert.match(await evaluate('document.querySelector(".dialog-error").textContent'),/甲.*至少勾选/);
+    await value('[data-work-flight-person="甲"][data-work-flight-no="F1"]',true,true);
+    await mutate(()=>click('#confirm-prepare'));assert.ok((await current()).valid);
+    assert.equal(new Set((await current()).draft.map(a=>a.memberId)).size,2);
+  });
   await t.test('末班规则统一保存；轻松矩阵航班选择、次数展开收起、上午空、切月与重启', async()=>{
     const config=JSON.parse(execFileSync(python,['-B','-c','import json;from tests.test_balance_workflow import small_configuration;c=small_configuration(None);c["day"]["serviceDate"]="2044-02-02";c["day"]["flights"][1].update(windowStart="14:00",windowEnd="14:30");print(json.dumps(c))'],{cwd:repo,windowsHide:true,encoding:'utf8'}));
+    config.peopleTeamLeaders={'甲':false,'乙':false};
     let pid;
     const command=async(action,payload={})=>{const response=await fetch(`${baseUrl}/api/workspace/command`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,payload,planId:pid,expectedRevision:(await state()).revision})});assert.ok(response.ok,await response.clone().text());return response.json();};
     let imported=await command('import-complete-configuration',config);pid=imported.selectedPlanId;
     await command('save-duty-settings',{...imported.dutyRoster,enabled:false});
     await command('edit-cell',{cellId:'c0',text:'甲'});await command('edit-cell',{cellId:'c1',text:'乙'});await command('adopt');
     await reloadPage();await click('[data-view="schedule"]');
-    assert.equal(await evaluate('document.querySelectorAll(".view-root details").length'),0);
+    assert.deepEqual(await evaluate('[...document.querySelectorAll(".view-root details")].map(el=>el.id)'),['schedule-display-settings']);
     assert.match(await evaluate('document.querySelector("#schedule-relaxed-shifts").textContent'),/提前下班人员.*甲.*下午无航班人员.*甲/);
     await click('[data-view="rules"]');
     const revision=(await state()).revision;
@@ -1577,9 +1706,12 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     assert.deepEqual((await state()).relaxedShiftSettings.statisticsFlightNos,['F0','F1']);
     await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
   });
-  if (!process.env.GATE_TEST_RELAXED_ONLY) {
   await t.test('航班差值只在整体提示显示；两种班表布局不整片标红，其他本格问题仍报警', async()=>{
     const config=JSON.parse(execFileSync(python,['-B','-c','import json;from tests.test_balance_workflow import small_configuration;print(json.dumps(small_configuration(0)))'],{cwd:repo,windowsHide:true,encoding:'utf8'}));
+    // 乙 is allowed zero duties, but explicitly participates in the spread
+    // comparison so this example isolates that overall warning.
+    config.peopleTeamLeaders={'甲':false,'乙':true};
+    config.teamLeaderSettings={lastUsed:false,exemptFlightCount:false};
     config.day.memberConfigs.find(m=>m.memberName==='乙').eligibleRoleNames=[];
     let pid;
     const command=async(action,payload={})=>{const response=await fetch(`${baseUrl}/api/workspace/command`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,payload,planId:pid,expectedRevision:(await state()).revision})});assert.ok(response.ok,await response.clone().text());return response.json();};
@@ -1886,7 +2018,9 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
       memberConfigs:roster.map(memberName=>({memberName,eligibleRoleNames:[roleName]})),
       memberAvailability:roster.map(memberName=>({memberName,participating:true,availableFrom:null,availableUntil:null})),
       workRulesOverride:true,workRules:{pairs:[],baggage:[]}};
-    const imported=await command('import-complete-configuration',{day,rotationEnabled:true,rotationMinutes:60});
+    // Disabling rotation leaves one position. 乙 may be idle as a leader;
+    // when rotation is on, its two distinct turns still need both workers.
+    const imported=await command('import-complete-configuration',{day,rotationEnabled:true,rotationMinutes:60,peopleTeamLeaders:{'甲':false,'乙':true}});
     const planId=imported.selectedPlanId;
     for(const role of imported.configuration.roleConfigs){
       if(role.roleName!==roleName)await command('save-role',{roleName:role.roleName,requiredCount:0});
@@ -1955,7 +2089,6 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     assert.ok(forced.plans[dedicated].issues.some(issue=>issue.code==='exclusive_same_flight'),'最终校验发现人工专岗兼任');
     assert.equal(forced.plans[dedicated].valid,false);
   });
-  }
   assert.deepEqual(runtimeErrors, []);
 });
 

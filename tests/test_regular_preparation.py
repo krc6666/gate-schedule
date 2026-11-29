@@ -24,7 +24,7 @@ class RegularPreparationTests(unittest.TestCase):
     def baggage_plan(self):
         role = '大件行李拦截'
         for name in ('甲', '乙', '丙'):
-            self.command('save-person', {'name': name, 'eligibleRoleNames': [role]})
+            self.command('save-person', {'name': name, 'eligibleRoleNames': [role], 'teamLeader':name!='甲'})
         state = self.command('new-plan', {'serviceDate': '2026-08-02', 'roleNames': [role]})
         plan_id = state['selectedPlanId']
         day = state['plans'][plan_id]['day']
@@ -165,6 +165,8 @@ class RegularPreparationTests(unittest.TestCase):
 
     def test_implicit_old_mode_uses_current_single_dedicated_switch_on_replan(self):
         plan_id, day = self.legacy_day()
+        second=next(p for p in self.workspace.snapshot()['people'] if p['name']=='乙')
+        self.command('save-person',{**second,'teamLeader':True})
         day['roleNames'] = ['督导']
         day['roleConfigs'] = [{'roleName':'督导','requiredCount':1,'concurrent':False}]
         for c in day['cells']: c['roleName'] = '督导'

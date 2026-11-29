@@ -112,6 +112,35 @@ class HandoffConfigurationTests(unittest.TestCase):
     def command(self, action, payload):
         return self.wb.execute(self.wb.snapshot()['revision'], action, payload)
 
+    def test_schedule_cell_size_migrates_and_legacy_excel_preserves_local_value(self):
+        value = {'layout': 'flights', 'zoom': 120, 'cellSize': 120}
+        self.command('save-display-preferences', value)
+        exported = self.wb.export_complete_configuration(self.pid)
+        data = import_complete_configuration(exported)
+        self.assertEqual(value, data['displayPreferences'])
+        book = load_workbook(BytesIO(exported))
+        entries = {row[0].value: row[0].row for row in book['界面偏好'].iter_rows(min_row=2)}
+        self.assertEqual(120, book['界面偏好'].cell(entries['格内字体'], 2).value)
+        book['界面偏好'].delete_rows(entries['格内字体'])
+        stream = BytesIO(); book.save(stream); book.close()
+        legacy = import_complete_configuration(stream.getvalue())
+        self.assertNotIn('cellSize', legacy['displayPreferences'])
+        self.command('save-display-preferences', {'layout': 'matrix', 'zoom': 80, 'cellSize': 130})
+        preview = self.wb.preview_complete_configuration(legacy)
+        self.assertEqual({'layout': 'flights', 'zoom': 120, 'cellSize': 130}, preview['payload']['displayPreferences'])
+        other = Workbench(Path(self.directory.name) / 'cell-size-device.sqlite3')
+        incoming = other.preview_complete_configuration(data)
+        other.execute(0, 'import-complete-configuration', incoming['payload'])
+        other = Workbench(Path(self.directory.name) / 'cell-size-device.sqlite3')
+        self.assertEqual(value, other.snapshot()['displayPreferences'])
+        restored = Workbench(Path(self.directory.name) / 'cell-size-restored.sqlite3')
+        restored.restore(0, other.backup())
+        self.assertEqual(value, restored.snapshot()['displayPreferences'])
+        before = other.backup()
+        with self.assertRaises(ValueError):
+            other.execute(before['state']['revision'], 'save-display-preferences', {'layout': 'flights', 'zoom': 100, 'cellSize': 79})
+        self.assertEqual(before, other.backup())
+
     def test_ranked_order_excel_legacy_and_fresh_device(self):
         prefs = [dict(preference(targets=['登机核验','登机主验']),ordered=True)]
         self.command('save-handoff-preferences', {'preferences':prefs})
@@ -157,10 +186,10 @@ class HandoffConfigurationTests(unittest.TestCase):
         original = deepcopy(self.wb.backup()['state']['plans'])
         prefs = [preference(), preference('*', '接机1', ['登机人证核对/队伍秩序维护'], False)]
         self.command('save-handoff-preferences', {'preferences': prefs})
-        self.command('save-display-preferences', {'layout': 'matrix', 'zoom': 120})
+        self.command('save-display-preferences', {'layout': 'matrix', 'zoom': 120, 'cellSize': 100})
         data = import_complete_configuration(self.wb.export_complete_configuration(self.pid))
         self.assertEqual(prefs, data['handoffPreferences'])
-        self.assertEqual({'layout': 'matrix', 'zoom': 120}, data['displayPreferences'])
+        self.assertEqual({'layout': 'matrix', 'zoom': 120, 'cellSize': 100}, data['displayPreferences'])
         preview = self.wb.preview_complete_configuration(data)
         self.assertEqual(original, self.wb.backup()['state']['plans'])
         other = Workbench(Path(self.directory.name) / 'device.sqlite3')

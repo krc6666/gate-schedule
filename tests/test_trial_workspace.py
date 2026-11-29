@@ -29,7 +29,7 @@ class TrialWorkspaceTests(unittest.TestCase):
             plan = state["plans"][plan_id]
             self.assertEqual(7, len(plan["day"]["flights"]))
             self.assertEqual(70, len(plan["day"]["cells"]))
-            self.assertTrue(all(i['code']=='coverage_shortfall' for i in plan['issues']), plan['issues'])
+            self.assertTrue(all(i['code']=='coverage_shortfall' or i.get('severity')=='warning' for i in plan['issues']), plan['issues'])
             self.assertIn('flowPreferences',plan['day'])
             self.assertTrue(plan["draft"])
             self.assertIsNone(plan["adopted"])
@@ -44,7 +44,7 @@ class TrialWorkspaceTests(unittest.TestCase):
             self.assertEqual("次日00:10", tw["windowStart"])
             original = plan["draft"]
             state = workspace.execute(state["revision"], "solve", {}, plan_id)
-            self.assertTrue(all(i['code']=='coverage_shortfall' for i in state['plans'][plan_id]['issues']))
+            self.assertTrue(all(i['code']=='coverage_shortfall' or i.get('severity')=='warning' for i in state['plans'][plan_id]['issues']))
             state = workspace.execute(state["revision"], "cancel-preview", {}, plan_id)
             self.assertEqual(original, state["plans"][plan_id]["draft"])
             state = workspace.execute(state["revision"], "adopt", {}, plan_id)

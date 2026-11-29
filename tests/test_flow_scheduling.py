@@ -155,12 +155,13 @@ class FlowSchedulingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=Path.cwd()/'.tmp',prefix='flow-') as folder:
             wb=Workbench(Path(folder)/'source.db')
             day=relative_day()
-            state=wb.execute(0,'import-complete-configuration',dict(day=day,rotationEnabled=True,rotationMinutes=60))
+            state=wb.execute(0,'import-complete-configuration',dict(day=day,rotationEnabled=True,rotationMinutes=60,peopleTeamLeaders={'甲':False,'乙':True}))
             pid=state['selectedPlanId']
             state=wb.execute(state['revision'],'solve',{},pid)
             self.assertIn('flowPreferences',state['plans'][pid]['day'])
             scenario,issues=plan_scenario(state['plans'][pid]);self.assertEqual([],issues)
-            self.assertEqual('phase',scenario.tasks[0].timing_mode)
+            self.assertEqual('exact',scenario.tasks[0].timing_mode)
+            self.assertEqual((-20,20),(scenario.tasks[0].start,scenario.tasks[0].end))
             state=wb.execute(state['revision'],'adopt',{},pid)
             formal=deepcopy(state['plans'][pid]['adopted'])
             prefs=[preference(['登机核验'],source='自定义来源')]
@@ -171,7 +172,7 @@ class FlowSchedulingTests(unittest.TestCase):
                     state=wb.execute(state['revision'],'save-role',{**role,'requiredCount':0})
             exported=wb.export_complete_configuration(pid)
             book=load_workbook(BytesIO(exported))
-            self.assertEqual('hidden',book['相对岗位时间'].sheet_state)
+            self.assertEqual('visible',book['相对岗位时间'].sheet_state)
             self.assertEqual('visible',book['岗位接续偏好'].sheet_state)
             book.close()
             path=Path(folder)/'target.db';target=Workbench(path)

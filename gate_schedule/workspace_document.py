@@ -2,6 +2,8 @@
 from copy import deepcopy
 from dataclasses import replace
 from datetime import date
+from functools import lru_cache
+import json
 import re
 from .domain import Assignment, GATE_ROLE_NAMES, BaggageRotationSettings, ImportedRoleConfig, phase_role_config
 from .day_document import imported_day_from_dict, validate_imported_day
@@ -18,6 +20,7 @@ from .domain import validate_duty_roster
 from .domain import default_team_leader_settings, validate_team_leader_settings, default_half_rest_settings, validate_half_rest_settings
 from .domain import MEMBER_STATUSES, personnel_status, personnel_states, validate_personnel_details
 from .domain import default_relaxed_shift_settings, validate_relaxed_shift_settings
+from .domain import dedicated_support_threshold
 
 
 class WorkspaceError(ValueError):
@@ -68,6 +71,7 @@ def _with_preferences(state):
     # Saved flight rules outlive daily plans (including after clearing history).
     validate_handoff_preferences(state["handoffPreferences"], [r["roleName"] for r in state["configuration"]["roleConfigs"]])
     state.setdefault("displayPreferences", {"layout": "flights", "zoom": 100})
+    state["displayPreferences"] = validate_display_preferences(state["displayPreferences"])
     state.setdefault("balanceSettings", default_balance_settings())
     # Owner chose to reselect the new flight/role scope; legacy fields stay
     # as migration evidence and never select new priority combinations.
@@ -89,6 +93,13 @@ def plan_scenario(plan):
     issues = issue_data(scenario, issues + conversion)
     identities = plan.get("memberIds", {})
     scenario = replace(scenario,
+        regular_flight_required=plan.get('regularFlightRequired', True),
+        selected_flights_required=plan.get('selectedFlightsRequired', True),
+        flexible_task_release=plan.get('flexibleTaskRelease', True),
+        strict_task_intervals=day.strict_task_intervals,
+        support_settings=deepcopy(plan.get('supportSettings')),
+        dedicated_support_threshold=plan.get('dedicatedSupportThreshold'),
+        dedicated_support_retention=plan.get('dedicatedSupportRetention', False),
         members=tuple(replace(m, id=identities.get(m.name, m.id), team_leader=identities.get(m.name, m.id) in plan.get("teamLeaderIds", []), status=plan.get("personnelStates", {}).get(identities.get(m.name, m.id), "正常")) for m in scenario.members),
         tasks=tuple(replace(t, locked_member_ids=tuple(identities.get(n, n) for n in t.locked_member_ids)) for t in scenario.tasks),
         rotations=tuple(replace(r, candidate_member_ids=tuple(identities.get(n, n) for n in r.candidate_member_ids)) for r in scenario.rotations),
@@ -129,15 +140,24 @@ def archive_review(plan):
     return scenario, issues
 
 
-def typed_names(plan, text):
+def typed_names(plan, text, *, allow_unknown=False):
     if not isinstance(text, str) or len(text) > 2000:
         raise WorkspaceError("姓名内容无效或过长")
     names = [n.strip() for n in re.split(r"[/／、,，;；\n]+", text) if n.strip()]
     unknown = set(names) - set(plan["day"]["roster"])
-    if unknown:
+    if unknown and not allow_unknown:
         suggestions = name_suggestions(text, plan["day"]["roster"])
         raise WorkspaceError("未找到当天人员：" + "、".join(sorted(unknown)) + ("。可选择：" + "、".join(suggestions) if suggestions else "。请先配置人员") + "；原安排保留")
     return names
+
+
+def validate_cell_notes(notes, day):
+    if not isinstance(notes, dict) or set(notes) - {c['id'] for c in day['cells']}:
+        raise WorkspaceError('手填文字引用了无效岗位格')
+    for values in notes.values():
+        if (not isinstance(values, list) or not values or any(not isinstance(v, str) or not v.strip() for v in values)
+                or len(' / '.join(values)) > 2000):
+            raise WorkspaceError('手填文字内容无效或过长')
 
 
 def sync_roster(plan, people, refresh):
@@ -172,6 +192,9 @@ def sync_roster(plan, people, refresh):
 def validate_document(state, *, validate_undo=True, review_archive=None):
     if not isinstance(state, dict):
         raise WorkspaceError("工作台数据必须为对象")
+    from .domain import support_configuration
+    support_configuration(state.get('supportMode', False))
+    dedicated_support_threshold(state.get('dedicatedSupportThreshold', dedicated_support_threshold()))
     if state.get("stateVersion") != 2 or state.get("timeVersion") != 2:
         raise WorkspaceError("数据或时间版本不支持")
     if not isinstance(state["people"], list) or not isinstance(state["plans"], dict):
@@ -227,7 +250,42 @@ def validate_document(state, *, validate_undo=True, review_archive=None):
 
 
 def _validate_plan(state, plan_id, plan, ids, *, validate_undo, review_archive):
-    """Validate current and undo inputs once each, using the same full context."""
+    """Reuse unchanged content; always check live document relationships."""
+    _validate_plan_content(json.dumps(plan, ensure_ascii=False, separators=(',', ':')),
+        plan_id, tuple(ids), tuple(r['roleName'] for r in state['configuration']['roleConfigs']), review_archive)
+    undo = plan.get('undoEdit')
+    if undo and validate_undo:
+        if type(undo.get("atRevision")) is not int or not 0 <= undo["atRevision"] <= state["revision"] or not isinstance(undo.get("before"), dict) or set(undo["before"]) - {'lastEdit', 'cellNotes'} != {"day", "inputRevision", "draft", "preview", "cellDrafts"}:
+            raise WorkspaceError("撤销记录无效，原数据保留")
+        restored = {k: v for k, v in plan.items() if k != 'lastEdit'}
+        restored.update(deepcopy(undo["before"]))
+        _validate_plan(state, plan_id, restored, ids, validate_undo=False, review_archive=review_archive)
+    if plan.get('preview'):
+        return_id = plan['preview'].get('returnPlanId')
+        if return_id is not None and (not isinstance(return_id, str) or return_id == plan_id or return_id not in state["plans"] or state["plans"][return_id]["day"]["serviceDate"] != plan['day']['serviceDate']):
+            raise WorkspaceError("预览返回方案无效")
+
+
+@lru_cache(maxsize=128)
+def _validate_plan_content(payload, plan_id, ids, role_names, review_archive):
+    """Cache successful checks of exact JSON content and all outside facts used.
+
+    No mutable result or validity flag is exposed or persisted. Exceptions are
+    never cached. Revision and cross-plan links remain live in _validate_plan.
+    """
+    plan = json.loads(payload)
+    if 'regularFlightRequired' in plan and plan['regularFlightRequired'] is not True:
+        raise WorkspaceError('当前排班不能关闭普通人员至少一班规则')
+    if 'selectedFlightsRequired' in plan and plan['selectedFlightsRequired'] is not True:
+        raise WorkspaceError('当前排班不能关闭勾选航班逐班必排规则')
+    if 'flexibleTaskRelease' in plan and plan['flexibleTaskRelease'] is not True:
+        raise WorkspaceError('当前排班不能关闭非专岗灵活释放规则')
+    from .domain import validate_support_settings
+    validate_support_settings(plan.get('supportSettings'))
+    if 'dedicatedSupportThreshold' in plan:
+        dedicated_support_threshold(plan['dedicatedSupportThreshold'])
+    if 'dedicatedSupportRetention' in plan and type(plan['dedicatedSupportRetention']) is not bool:
+        raise WorkspaceError('专岗留守规则版本须为布尔值')
     if 'configurationBaseline' in plan:
         from .configuration_status import validate_generation_baseline
         validate_generation_baseline(plan['configurationBaseline'])
@@ -239,18 +297,11 @@ def _validate_plan(state, plan_id, plan, ids, *, validate_undo, review_archive):
     leaders = plan.get("teamLeaderIds", [])
     if not isinstance(leaders, list) or any(not isinstance(v, str) or not v for v in leaders) or len(set(leaders)) != len(leaders):
         raise WorkspaceError("当天分队长身份列表无效")
-    undo = plan.get("undoEdit")
-    if "undoEdit" in plan and not isinstance(undo, dict):
+    if "undoEdit" in plan and not isinstance(plan['undoEdit'], dict):
         raise WorkspaceError("撤销记录无效，原数据保留")
     changed = plan.get("lastEdit", {})
     if not isinstance(changed, dict) or any(not isinstance(changed.get(k, []), list) or any(not isinstance(v, str) for v in changed.get(k, [])) for k in ("taskIds", "cellIds")):
         raise WorkspaceError("编辑反馈记录无效，原数据保留")
-    if undo and validate_undo:
-        if not isinstance(undo, dict) or type(undo.get("atRevision")) is not int or not 0 <= undo["atRevision"] <= state["revision"] or not isinstance(undo.get("before"), dict) or set(undo["before"]) - {'lastEdit'} != {"day", "inputRevision", "draft", "preview", "cellDrafts"}:
-            raise WorkspaceError("撤销记录无效，原数据保留")
-        restored = {k: v for k, v in plan.items() if k != 'lastEdit'}
-        restored.update(deepcopy(undo["before"]))
-        _validate_plan(state, plan_id, restored, ids, validate_undo=False, review_archive=review_archive)
     if plan["id"] != plan_id or type(plan["inputRevision"]) is not int:
         raise WorkspaceError("计划身份或版本无效")
     day = imported_day_from_dict(plan["day"])
@@ -259,9 +310,10 @@ def _validate_plan(state, plan_id, plan, ids, *, validate_undo, review_archive):
             + [r['roleName'] for r in plan['balanceSettings'].get('priorityFlightRoles', [])]
             + [r['roleName'] for r in plan['balanceSettings'].get('coveragePriorities', [])]
             + plan['balanceSettings'].get('coverageRoleOrder', [])
-            + [r["roleName"] for r in state["configuration"]["roleConfigs"]])
+            + list(role_names))
     BaggageRotationSettings(plan["rotationEnabled"], plan["rotationMinutes"])
     _validate_day_structure(day)
+    validate_cell_notes(plan.get('cellNotes', {}), plan['day'])
     pending = plan.get("cellDrafts", {})
     if not isinstance(pending, dict) or set(pending) - {c.id for c in day.cells}:
         raise WorkspaceError("待完善姓名格引用无效")
@@ -282,9 +334,6 @@ def _validate_plan(state, plan_id, plan, ids, *, validate_undo, review_archive):
         if preview.get('previousConfigurationBaseline') is not None:
             from .configuration_status import validate_generation_baseline
             validate_generation_baseline(preview['previousConfigurationBaseline'])
-        return_id = preview.get("returnPlanId")
-        if return_id is not None and (not isinstance(return_id, str) or return_id == plan_id or return_id not in state["plans"] or state["plans"][return_id]["day"]["serviceDate"] != day.service_date):
-            raise WorkspaceError("预览返回方案无效")
         if preview["inputRevision"] != plan["inputRevision"]:
             raise WorkspaceError("预览与当前输入版本不一致")
         previous = read_assignments(preview["previousDraft"])
@@ -303,6 +352,7 @@ def _validate_plan(state, plan_id, plan, ids, *, validate_undo, review_archive):
         if warning_archive and (type(adopted['archiveVersion']) is not int or adopted['archiveVersion'] != 1 or not isinstance(adopted.get('issues'), list)):
             raise WorkspaceError('归档问题快照版本或问题清单无效')
         formal = scenario_from_dict(adopted["scenario"]) if adopted.get('scenario') else None
+        validate_cell_notes(adopted.get('cellNotes', {}), adopted['day'])
         assignments = read_assignments(adopted['assignments'])
         formal_tasks = {task.id for task in formal.tasks} if formal else set()
         formal_members = {member.id for member in formal.members} if formal else set()
@@ -314,6 +364,15 @@ def _validate_plan(state, plan_id, plan, ids, *, validate_undo, review_archive):
                 raise WorkspaceError("正式结果无效：" + "；".join(i.message for i in issues))
         if warning_archive or not adopted.get("legacyOriginal"):
             reference = {"day": adopted["day"], "memberIds": adopted["memberIds"], "rotationMinutes": adopted["rotationMinutes"], "rotationEnabled": adopted["rotationEnabled"]}
+            reference['regularFlightRequired'] = formal.regular_flight_required if formal else False
+            reference['selectedFlightsRequired'] = formal.selected_flights_required if formal else False
+            reference['flexibleTaskRelease'] = formal.flexible_task_release if formal else False
+            if formal and formal.support_settings is not None:
+                reference['supportSettings'] = deepcopy(formal.support_settings)
+            if formal and formal.dedicated_support_threshold is not None:
+                reference['dedicatedSupportThreshold'] = formal.dedicated_support_threshold
+            if formal and formal.dedicated_support_retention:
+                reference['dedicatedSupportRetention'] = True
             _validate_day_structure(imported_day_from_dict(reference['day']))
             BaggageRotationSettings(reference['rotationEnabled'], reference['rotationMinutes'])
             if "balanceSettings" in adopted:
@@ -330,7 +389,8 @@ def _validate_plan(state, plan_id, plan, ids, *, validate_undo, review_archive):
                     if not typed_names(reference, text):
                         raise WorkspaceError('归档待完善姓名格不能为空')
                 rebuilt, problems = (review_archive or archive_review)(reference)
-                if problems != adopted['issues']:
+                from .domain import current_schedule_issues
+                if problems != current_schedule_issues(adopted['issues']):
                     raise WorkspaceError('归档问题清单与原安排不一致')
             else:
                 rebuilt, problems = plan_scenario(reference)
@@ -345,4 +405,5 @@ def normalize_document(document):
     seed_library(state)
     with_role_membership(state)
     _with_preferences(state)
+    state.setdefault('dedicatedSupportThreshold', dedicated_support_threshold())
     return state

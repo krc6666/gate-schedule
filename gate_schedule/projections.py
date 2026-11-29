@@ -17,8 +17,13 @@ from .io import parse_minutes
 
 
 def flights_by_start(flights):
-    """Stable display order using explicit service-day offsets; never mutate input."""
-    return sorted(flights, key=lambda flight: parse_minutes(flight.window_start))
+    """Stable display order; retain source order for unconfirmed historical times."""
+    try:
+        return sorted(flights, key=lambda flight: parse_minutes(flight.window_start))
+    except (ValueError, TypeError):
+        # Display/export must preserve inspectability, without inventing a time
+        # or treating incomplete input as a valid scheduling scenario.
+        return list(flights)
 
 
 def baggage_rotation_segments(

@@ -14,7 +14,7 @@ def imported_day_to_scenario(day: ImportedDay, baggage_interval_minutes: int = 6
     if any(remark.kind == "support" for remark in day.remarks) and not day.remarks_reviewed:
         issues.append(ValidationIssue("support_remark_unreviewed", "请先核对 0910 支援备注，并把需要占用的时间填入额外占用"))
     flights = tuple(Flight(flight.id, flight.flight_no, day.service_date, _minutes(flight.window_start), _minutes(flight.window_end), arrival_time=_minutes(flight.arrival_time) if flight.arrival_time is not None else None, departure_time=_minutes(flight.departure_time) if flight.departure_time is not None else None) for flight in day.flights)
-    if day.flow_preferences is not None:
+    if day.flow_preferences is not None and not day.strict_task_intervals:
         from dataclasses import replace
         flights = tuple(replace(f, window_start=flow_flight_window(f)[0], window_end=flow_flight_window(f)[1]) for f in flights)
     flights_by_no = {flight.flight_no: flight for flight in flights}
@@ -48,7 +48,8 @@ def imported_day_to_scenario(day: ImportedDay, baggage_interval_minutes: int = 6
             issues.append(issue)
             continue
         extra_roles = {f"额外占用：{item.label}" for item in day.extra_occupancies if name in item.member_names}
-        members.append(Member(name, name, frozenset((*config.eligible_role_names, *extra_roles)), *bounds, half_rest=availability.half_rest))
+        members.append(Member(name, name, frozenset((*config.eligible_role_names, *extra_roles)), *bounds, half_rest=availability.half_rest,
+                              work_flight_nos=tuple(availability.work_flight_nos) if availability.work_flight_nos is not None else None))
     tasks: list[Task] = []
     rotations: list[Rotation] = []
     baggage_cells = []
@@ -207,6 +208,7 @@ def imported_day_to_scenario(day: ImportedDay, baggage_interval_minutes: int = 6
         work_rules=day.work_rules, task_handoffs=day.task_handoffs if day.flow_preferences is None else (),
         flow_preferences=day.flow_preferences,
         dedicated_flight_protection=day.dedicated_flight_protection,
+        strict_task_intervals=day.strict_task_intervals,
     )
     # 与 JSON 读取和恢复共用衔接拆段，确保求解和保存使用相同任务身份。
     scenario = scenario_from_dict(scenario_to_dict(scenario))

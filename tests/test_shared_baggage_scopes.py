@@ -76,7 +76,7 @@ class SharedBaggageScopesTests(unittest.TestCase):
             untouched=deepcopy(original);validate_cloud_documents(original)
             self.assertEqual(untouched,original,'登录校验不能改写旧云资料')
             raw=source.export_complete_configuration()
-            book=load_workbook(BytesIO(raw));book['大件保障规则'].delete_cols(8)
+            book=load_workbook(BytesIO(raw));book['大件保障规则'].delete_cols(8,2)
             for name in ['接续航班范围','禁止衔接']:
                 if name in book:
                     for row in book[name]:

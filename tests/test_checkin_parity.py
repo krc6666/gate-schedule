@@ -127,7 +127,7 @@ class ParityTests(unittest.TestCase):
         self.assertEqual("2026-08-02", current["historyReferenceDate"])
         self.assertEqual(90, current["rotationMinutes"])
         self.assertFalse(current["rotationEnabled"])
-        self.assertEqual(1, len(previous_ids & {a["memberId"] for a in current["draft"]}))
+        self.assertEqual(2, len(previous_ids & {a["memberId"] for a in current["draft"]}), '两名普通人员都须有航班，轮岗不能让其中一人零班')
         self.assertEqual(plan["draft"], state["plans"][plan_id]["adopted"]["assignments"])
 
     def test_template_configuration_persists_and_roundtrips_without_touching_history(self):
@@ -208,7 +208,7 @@ class ParityTests(unittest.TestCase):
         previous = {(a.member_id, scenario.tasks[0].role_id) for a in result.assignments}
         rotated = solve(scenario, allow_partial=True, previous_roles=previous)
         self.assertFalse(validate_schedule(scenario, rotated.assignments))
-        self.assertLess(len({a.member_id for a in result.assignments} & {a.member_id for a in rotated.assignments}), 2)
+        self.assertEqual(2,len({a.member_id for a in result.assignments} & {a.member_id for a in rotated.assignments}), '上一班轮换偏好不能覆盖普通人员至少一班')
 
     def test_background_stop_without_result_does_not_write(self):
         from gate_schedule.schedule_runs import ScheduleRuns

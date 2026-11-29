@@ -6,16 +6,45 @@ from .domain import Assignment, Scenario, ValidationIssue, has_role_qualificatio
 from .domain import MEMBER_STATUSES, member_available, HALF_REST_MODES, half_rest_period_violation, validate_priority_flight_roles, validate_coverage_priorities
 from .domain import validate_coverage_role_order, coverage_order_weights, coverage_signature, task_coverage_priority
 from .domain import flexible_baggage_task, baggage_pool_window
+from .domain import minimum_flight_issues, selected_flight_issues
+from .domain import unfilled_task_release_reason
 
 
 def validate_scenario(scenario: Scenario) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
+    if type(scenario.dedicated_support_retention) is not bool:
+        issues.append(ValidationIssue('invalid_dedicated_support_retention', '专岗留守规则版本须为布尔值'))
+    if scenario.dedicated_support_threshold is not None:
+        from .domain import dedicated_support_threshold
+        try:
+            dedicated_support_threshold(scenario.dedicated_support_threshold)
+        except ValueError as error:
+            issues.append(ValidationIssue('invalid_dedicated_support_threshold', str(error)))
+    from .domain import validate_support_settings
+    try:
+        validate_support_settings(scenario.support_settings)
+    except ValueError as error:
+        issues.append(ValidationIssue('invalid_support_settings', str(error)))
+    if type(scenario.regular_flight_required) is not bool:
+        issues.append(ValidationIssue('invalid_regular_flight_rule', '普通人员至少一班规则版本无效'))
+    if type(scenario.selected_flights_required) is not bool:
+        issues.append(ValidationIssue('invalid_selected_flight_rule', '勾选航班逐班必排规则版本无效'))
+    if type(scenario.flexible_task_release) is not bool:
+        issues.append(ValidationIssue('invalid_task_release_rule', '非专岗灵活释放规则版本无效'))
+    if type(scenario.strict_task_intervals) is not bool:
+        issues.append(ValidationIssue('invalid_task_intervals', '岗位起止时间校验版本无效'))
     if type(scenario.dedicated_flight_protection) is not bool:
         issues.append(ValidationIssue('invalid_dedicated_protection', '专岗跨航班保护标记无效'))
     from .domain import work_rule_issues
     issues.extend(work_rule_issues(scenario))
     if type(scenario.balance_exempt_half_rest) is not bool or any(m.half_rest not in HALF_REST_MODES for m in scenario.members):
         issues.append(ValidationIssue("invalid_half_rest", "半休模式或航班数豁免设置无效"))
+    from .domain import validate_work_flight_nos
+    for member in scenario.members:
+        try:
+            validate_work_flight_nos(member.half_rest, member.work_flight_nos, (f.flight_no for f in scenario.flights))
+        except ValueError as error:
+            issues.append(ValidationIssue('invalid_work_flights', str(error), member_id=member.id))
     if any(type(v) is not bool for v in (scenario.team_leader_last, scenario.balance_exempt_team_leaders)) or any(type(m.team_leader) is not bool for m in scenario.members):
         issues.append(ValidationIssue("invalid_team_leader", "分队长标记与规则开关必须是布尔值"))
     member_ids = [member.id for member in scenario.members]
@@ -135,6 +164,10 @@ def validate_scenario(scenario: Scenario) -> list[ValidationIssue]:
 
 def _validate_schedule_rules(scenario: Scenario, assignments: tuple[Assignment, ...]) -> list[ValidationIssue]:
     issues = validate_scenario(scenario)
+    issues.extend(minimum_flight_issues(scenario, assignments))
+    issues.extend(selected_flight_issues(scenario, assignments))
+    from .domain import dedicated_support_retention_issues
+    issues.extend(dedicated_support_retention_issues(scenario, assignments))
     tasks = {task.id: task for task in scenario.tasks}
     members = {member.id: member for member in scenario.members}
     flights = {flight.id: flight for flight in scenario.flights}
@@ -154,7 +187,7 @@ def _validate_schedule_rules(scenario: Scenario, assignments: tuple[Assignment, 
         assignments_by_task[task.id].append(member.id)
         if not member_available(member):
             issues.append(ValidationIssue("personnel_unavailable", f"人员 {member.id} 当前状态为{member.status}，不能安排任务", task.id, member.id))
-        half_rest_issue = half_rest_period_violation(member, task)
+        half_rest_issue = half_rest_period_violation(member, task, scenario)
         if half_rest_issue:
             issues.append(ValidationIssue("half_rest_period", half_rest_issue, task.id, member.id))
         assignments_by_member[member.id].append(task.id)
@@ -171,7 +204,9 @@ def _validate_schedule_rules(scenario: Scenario, assignments: tuple[Assignment, 
     for task in scenario.tasks:
         assigned = assignments_by_task[task.id]
         if len(assigned) < task.required_count:
-            issues.append(ValidationIssue("coverage_shortfall", f"任务 {task.id} 缺少 {task.required_count - len(assigned)} 名内部人员", task.id))
+            reason = unfilled_task_release_reason(scenario, task, assignments)
+            message = f"任务 {task.id} 缺少 {task.required_count - len(assigned)} 名内部人员"
+            issues.append(ValidationIssue("coverage_shortfall", message + ('；' + reason if reason else ''), task.id))
         if len(assigned) > task.required_count:
             issues.append(ValidationIssue("coverage_exceeded", f"任务 {task.id} 超出内部人数需求", task.id))
         for member_id in task.locked_member_ids:
@@ -217,7 +252,7 @@ def validate_schedule(scenario: Scenario, assignments: tuple[Assignment, ...]) -
     """
     assignments = tuple(assignments)
     issues = _validate_schedule_rules(scenario, assignments)
-    if any(i.code != 'coverage_shortfall' for i in issues):
+    if any(i.code != 'coverage_shortfall' and i.severity != 'warning' for i in issues):
         return issues
     from .domain import continuation_chain_notices
     issues.extend(continuation_chain_notices(scenario,assignments))
@@ -242,7 +277,7 @@ def validate_schedule(scenario: Scenario, assignments: tuple[Assignment, ...]) -
             trial = tuple(a for a in assignments if a != source_assignment) + (Assignment(target.id, source_assignment.member_id),)
             if coverage_signature(scenario, trial) != signature:
                 continue
-            if any(i.code != 'coverage_shortfall' for i in _validate_schedule_rules(scenario, trial)):
+            if any(i.code != 'coverage_shortfall' and i.severity != 'warning' for i in _validate_schedule_rules(scenario, trial)):
                 continue
             issues.append(ValidationIssue('coverage_order_unmet',
                 f'顺序偏好未满足：{target.id} 排在 {source.id} 前且仍缺人；可将 {source_assignment.member_id} 从后者调至前者，保持原有覆盖目标及硬规则。仅作提醒，可保留人工安排并归档。',

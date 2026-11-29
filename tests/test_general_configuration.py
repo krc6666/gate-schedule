@@ -77,7 +77,7 @@ class GeneralConfigurationTests(unittest.TestCase):
         day=state['plans'][state['selectedPlanId']]['day']
         self.assertTrue(all(c['requiredCountOverride']==0 for c in day['cells'] if c['roleName'] not in template['roleNames']))
         self.assertIsNone(next(c for c in day['cells'] if c['roleName']=='自定义服务岗')['requiredCountOverride'])
-        day['memberAvailability']=[{'memberName':n,'participating':True,'availableFrom':None,'availableUntil':None} for n in day['roster']]
+        day['memberAvailability']=[{'memberName':n,'participating':n in day['roster'][:2],'availableFrom':None,'availableUntil':None} for n in day['roster']]
         pid=state['selectedPlanId']
         state=other.execute(state['revision'],'save-input',{'day':day},pid)
         state=other.execute(state['revision'],'solve',{},pid)

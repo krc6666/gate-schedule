@@ -41,10 +41,9 @@ export async function earlierAcceptance({evaluate,click,value,until,ready,save,l
     assert.equal(await evaluate(`document.querySelector('[data-flow-rule="${index}"] [data-flow-target-row="${index}"] [data-flow-flight-scope]').value`),'earlier-overlap','同名来源修改不能重置为较晚');
   }
   const forbidden='[data-work-editor="base"] [data-forbidden-rule="0"]';
-  await safeClick(forbidden+' [data-forbidden-add-target]');
-  const own=forbidden+' [data-forbidden-target-row="1"]';
-  await value(own+' [data-forbidden-target]','接机1');await value(own+' [data-forbidden-flight]','earlier-overlap');
-  assert.equal(await evaluate(`document.querySelector('${own} [data-forbidden-flight]').value`),'earlier-overlap');
+  const own=forbidden+' [data-forbidden-role="接机1"][data-forbidden-flight-scope="earlier-overlap"]';
+  await safeClick(own);
+  assert.equal(await evaluate(`document.querySelector('${own}').checked`),true);
   await safeClick('#save-rules');
   await until(async()=>Object.values((await state()).handoffPreferences[0].targetFlightScopes??{}).every(s=>s==='earlier-overlap'),'保存较早范围');
   s=await state();const prefs=s.handoffPreferences,policy=s.workRules;

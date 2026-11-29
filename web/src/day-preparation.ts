@@ -1,7 +1,7 @@
 import type { Cell, Day, Flight, State } from "./workbench-model";
 
 type BaseRotation = Pick<State["configuration"], "rotationEnabled" | "rotationMinutes">;
-export type Preparation = { mode: "archive" | "reschedule"; day: Day; selected: Set<string>; rotation?: BaseRotation; requiredCounts?: "latest" | "day"; configurationSource?: "latest" | "day" };
+export type Preparation = { mode: "archive" | "reschedule"; day: Day; selected: Set<string>; supportMode: boolean; rotation?: BaseRotation; requiredCounts?: "latest" | "day"; configurationSource?: "latest" | "day" };
 
 export const weekdayOf = (date: string) => String(new Date(`${date}T12:00:00Z`).getUTCDay());
 
@@ -80,14 +80,14 @@ export function startPreparation(source: Day, state: State, mode: Preparation["m
   if (mode === "archive") {
     const date = new Date(`${day.serviceDate}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + 2);
     day.serviceDate = date.toISOString().slice(0, 10);
-    day.memberAvailability = day.memberAvailability.map(a => ({ ...a, availableFrom: null, availableUntil: null, halfRest: null }));
+    day.memberAvailability.forEach(a => { a.availableFrom = null; a.availableUntil = null; a.halfRest = null; delete a.workFlightNos; });
     // Actual flight times belong to the new service date and must be entered
     // before confirmation; do not infer them from yesterday or the envelope.
     day.flights.forEach(f => { f.arrivalTime = null; f.departureTime = null; });
   }
   const selected = new Set(day.flights.map(f => f.id));
   addTemplates(day, state.flightTemplates);
-  const preparation: Preparation = { mode, day, selected };
+  const preparation: Preparation = { mode, day, selected, supportMode: state.supportMode ?? false };
   if (mode === "archive") loadPreparationConfiguration(preparation, state);
   else {
     applyConfiguration(day, state, "keep-day");
@@ -160,6 +160,8 @@ export function useDayPreparationConfiguration(preparation: Preparation, state: 
 
 function retainFlights(day: Day, selected: Set<string>): void {
   day.flights = day.flights.filter(f => selected.has(f.id));
+  const flightNos = new Set(day.flights.map(f=>f.flightNo));
+  day.memberAvailability.forEach(a=>{if(a.workFlightNos)a.workFlightNos=a.workFlightNos.filter(n=>flightNos.has(n));});
   day.cells = day.cells.filter(c => selected.has(c.flightId));
 }
 
@@ -179,17 +181,22 @@ export function applyWeeklyFlights(day: Day, state: State, templates: State["fli
 
 export function copyPreparationAttendance(preparation: Preparation, source: Day): void {
   preparation.day.memberAvailability = structuredClone(source.memberAvailability);
-  if (preparation.mode === "archive") preparation.day.memberAvailability.forEach(a => a.halfRest = null);
+  if (preparation.mode === "archive") preparation.day.memberAvailability.forEach(a => { a.halfRest = null; delete a.workFlightNos; });
 }
 
 // 保留准备副本，计算失败或取消请求后仍可修改重试。
-export function confirmPreparation(preparation: Preparation, serviceDate: string, copyTimes: boolean): Day {
+export function confirmPreparation(preparation: Preparation, serviceDate: string, copyTimes: boolean, people: State['people'] = []): Day {
   const day = structuredClone(preparation.day);
   day.serviceDate = serviceDate;
   retainFlights(day, preparation.selected);
   if (!day.serviceDate) throw new Error("请填写排班日期");
   if (preparation.mode !== "archive" && !day.flights.length) throw new Error("请至少选择一个航班");
   if (preparation.mode !== "archive" && !day.memberAvailability.some(a => a.participating)) throw new Error("请选择当天参加人员");
+  const retired = day.memberAvailability.find(a => a.participating && a.halfRest && a.halfRest !== 'selected-flights');
+  if (retired) throw new Error(`${retired.memberName}：旧半休方式已取消，请重新勾选可工作航班或取消半休`);
+  const empty = day.memberAvailability.find(a => a.participating && a.halfRest === 'selected-flights' && !a.workFlightNos?.length
+    && !people.find(p=>p.name===a.memberName)?.teamLeader);
+  if (empty) throw new Error(`${empty.memberName}：普通人员当天至少安排一个航班，请至少勾选一个可工作航班`);
   if (preparation.mode === "archive") {
     day.title = `${day.serviceDate} 保障计划`;
     for (const c of day.cells) {

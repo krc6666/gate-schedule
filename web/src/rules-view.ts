@@ -44,4 +44,15 @@ export function bindRulesSearch(root: HTMLElement, query: string, changed: (valu
       details.forEach(detail=>detail.open=open);
     };
   }
+  root.querySelectorAll<HTMLButtonElement>('[data-rule-jump]').forEach(button=>{
+    button.onclick=()=>{
+      input.value='';changed('');filter();
+      const group=groups.find(group=>group.id===button.dataset.ruleJump);
+      if(!group)return;
+      group.open=true;
+      group.scrollIntoView({block:'start',behavior:'smooth'});
+      const summary=group.querySelector<HTMLElement>('summary');
+      summary?.focus({preventScroll:true});
+    };
+  });
 }

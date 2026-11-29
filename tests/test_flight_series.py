@@ -125,7 +125,7 @@ class FlightSeriesTests(unittest.TestCase):
                 flight['flightNo'] = 'CX937'
             for cell in day['cells']:
                 cell['flightNo'] = 'CX937'
-            state = source.execute(0, 'import-complete-configuration', dict(day=day, rotationEnabled=True, rotationMinutes=60, workRules=rules, handoffPreferences=prefs))
+            state = source.execute(0, 'import-complete-configuration', dict(day=day, rotationEnabled=True, rotationMinutes=60, workRules=rules, handoffPreferences=prefs,peopleTeamLeaders={'甲':False,'乙':True}))
             pid = state['selectedPlanId']
             for role in state['configuration']['roleConfigs']:
                 if role['roleName'] not in day['roleNames']:

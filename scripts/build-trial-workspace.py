@@ -87,7 +87,7 @@ def main():
         plan_id = state["selectedPlanId"]
         state = workspace.execute(state["revision"], "save-input", {"day": day}, plan_id)
         state = workspace.execute(state["revision"], "solve", {}, plan_id)
-        if any(i['code'] != 'coverage_shortfall' for i in state["plans"][plan_id]["issues"]):
+        if any(i['code'] != 'coverage_shortfall' and i.get('severity') != 'warning' for i in state["plans"][plan_id]["issues"]):
             raise ValueError(state["plans"][plan_id]["issues"])
         backup = workspace.backup()
         # Save the solved example as the starting draft, not a pending preview
@@ -98,7 +98,7 @@ def main():
         backup["state"]["trialInfo"] = {"label": "完整试用配置 · 含演示假设", "source": "2026-08-02真实航班 + 30天历史人员资质建议", "sourceSha256": hashlib.sha256(source).hexdigest(), "assumptions": assumptions, "originalRemarks": original_remarks}
         check = Workbench(Path(directory) / "check.sqlite3")
         checked = check.restore(0, backup)
-        assert all(i['code'] == 'coverage_shortfall' for i in checked["plans"][plan_id]["issues"])
+        assert all(i['code'] == 'coverage_shortfall' or i.get('severity') == 'warning' for i in checked["plans"][plan_id]["issues"])
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("x", encoding="utf-8") as output:
             json.dump(check.backup(), output, ensure_ascii=False, indent=2)

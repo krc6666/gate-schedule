@@ -113,8 +113,8 @@ class BalanceWorkflowTests(unittest.TestCase):
         self.assertTrue(self.fill(plan_id)["plans"][plan_id]["valid"])
         state = self.command("edit-cell", {"cellId": "c1", "text": "甲"}, plan_id)
         plan = state["plans"][plan_id]
-        self.assertEqual({"flight_count_spread"}, {i["code"] for i in plan["issues"]})
-        issue = plan['issues'][0]
+        self.assertEqual({"flight_count_spread", "member_without_flight"}, {i["code"] for i in plan["issues"]})
+        issue = next(i for i in plan['issues'] if i['code']=='flight_count_spread')
         self.assertEqual([], issue['relatedTaskIds'], '整表航班差值不在每个岗位格标红或显示感叹号')
         self.assertIsNone(issue['taskId'])
         self.assertEqual('当天参与航班最多2班、最少0班，差2，超过上限0；请整体调整人员安排', issue['message'])
@@ -124,7 +124,7 @@ class BalanceWorkflowTests(unittest.TestCase):
         before = self.workbench.backup()
         for action, payload in (("adopt", {}), ("archive-only", {}), ("archive-next", {"day": next_day})):
             state = self.command(action, payload, plan_id)
-            self.assertEqual('flight_count_spread', state['plans'][plan_id]['adopted']['issues'][0]['code'])
+            self.assertIn('flight_count_spread', {i['code'] for i in state['plans'][plan_id]['adopted']['issues']})
         self.assertTrue(self.workbench.export(plan_id).startswith(b'PK'))
         after = self.workbench.backup()
         restored = Workbench(self.path)
@@ -139,7 +139,7 @@ class BalanceWorkflowTests(unittest.TestCase):
         self.update_gap(0)
         state = self.workbench.snapshot()
         self.assertEqual(original_backup, self.workbench.backup()["state"]["plans"][plan_id])
-        self.assertTrue(state["plans"][plan_id]["valid"], "新开关不应追改旧计划")
+        self.assertEqual(original['issues'],state['plans'][plan_id]['issues'], "新开关不应追改旧计划；已有普通零班问题仍保留")
         self.assertTrue(self.workbench.export(plan_id).startswith(b"PK"))
         for action in ("solve", "prepare-solve"):
             with self.subTest(action=action):

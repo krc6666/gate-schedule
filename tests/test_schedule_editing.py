@@ -119,10 +119,12 @@ class ScheduleEditingTests(unittest.TestCase):
         formal = self.command('adopt', {}, plan_id)['plans'][plan_id]['adopted']
         p = self.command('edit-cell', {'cellId': 'c1', 'text': '甲/乙'}, plan_id)['plans'][plan_id]
         self.assertEqual({people[0]['id'], people[1]['id']}, {a['memberId'] for a in p['draft']})
-        before = self.workspace.backup()
-        with self.assertRaises(WorkspaceError):
-            self.command('edit-cell', {'cellId': 'c1', 'text': '不存在'}, plan_id)
-        self.assertEqual(before, self.workspace.backup())
+        p = self.command('edit-cell', {'cellId': 'c1', 'text': '不存在'}, plan_id)['plans'][plan_id]
+        self.assertEqual(['不存在'],p['cellNotes']['c1'])
+        self.assertEqual(formal,p['adopted'])
+        self.assertFalse(p['draft'], '显示文字不能冒充人员安排')
+        p = self.command('edit-cell', {'cellId': 'c1', 'text': '甲/乙'}, plan_id)['plans'][plan_id]
+        self.assertNotIn('c1',p.get('cellNotes',{}))
         day = deepcopy(p['day'])
         day['roleNames'].append('特服')
         day['roleConfigs'].append({'roleName': '特服', 'requiredCount': 0})

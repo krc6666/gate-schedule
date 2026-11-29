@@ -89,7 +89,8 @@ class WorkspaceTests(unittest.TestCase):
 
     def complete_plan(self):
         for name in ("甲", "乙", "丙"):
-            self.command("save-person", {"name": name, "eligibleRoleNames": ["接机1"], "active": True})
+            # Two required positions plus an optional team leader.
+            self.command("save-person", {"name": name, "eligibleRoleNames": ["接机1"], "active": True, "teamLeader": name == '丙'})
         state = self.command("new-plan", {"serviceDate": "2026-08-02", "roleNames": ["接机1"]})
         plan_id = state["selectedPlanId"]
         day = state["plans"][plan_id]["day"]
@@ -204,6 +205,11 @@ class WorkspaceTests(unittest.TestCase):
         state = self.command("save-input", {"day": day}, plan_id)
         task = state["plans"][plan_id]["schedule"]["tasks"][0]
         self.assertEqual({p["id"] for p in people[1:]}, set(task["qualifiedMemberIds"]))
+        with self.assertRaisesRegex(WorkspaceError,'至少.*航班'):
+            self.command('solve',{},plan_id)
+        # No qualification cannot waive a regular worker's minimum. Only the
+        # explicitly marked leader may remain idle while the two eligible staff work.
+        self.command('save-person',{**people[0],'teamLeader':True})
         state = self.command("solve", {}, plan_id)
         self.assertEqual({p["id"] for p in people[1:]}, {a["memberId"] for a in state["plans"][plan_id]["draft"]})
         forged = [{"taskId": task["id"], "memberId": p["id"]} for p in people[:2]]

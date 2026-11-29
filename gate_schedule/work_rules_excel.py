@@ -14,7 +14,8 @@ BAGGAGE_WINDOW_SHEET = '大件保障规则'
 BAGGAGE_WINDOW_LEGACY_HEADER = ['设置范围','启用','模板结束前开检分钟','起飞前截载分钟','每人轮值分钟']
 BAGGAGE_WINDOW_TOLERANCE_HEADER = [*BAGGAGE_WINDOW_LEGACY_HEADER,'尾段宽限分钟']
 BAGGAGE_WINDOW_BASIS_HEADER = [*BAGGAGE_WINDOW_TOLERANCE_HEADER,'时间依据']
-BAGGAGE_WINDOW_HEADER = [*BAGGAGE_WINDOW_BASIS_HEADER,'交接方式']
+BAGGAGE_WINDOW_HANDOFF_HEADER = [*BAGGAGE_WINDOW_BASIS_HEADER,'交接方式']
+BAGGAGE_WINDOW_HEADER = [*BAGGAGE_WINDOW_HANDOFF_HEADER,'两人时第2人的接续设置']
 TIME_BASES = {'flight-window':'航班保障窗口','departure-offsets':'提前量计算'}
 HANDOFF_MODES = {'fixed':'固定时段轮换','flexible':'按接续灵活交接'}
 SHEETS = LEGACY_SHEETS | {GROUP_SHEET,FORBIDDEN_SHEET,BAGGAGE_WINDOW_SHEET}
@@ -128,7 +129,8 @@ def write_work_rules(book, settings, day, rotation_minutes, rotation_enabled):
                 window['rotationMinutes'] if window is not None else None,
                 window.get('remainderToleranceMinutes') if window is not None else None,
                 TIME_BASES.get(window.get('timeBasis')) if window is not None else None,
-                HANDOFF_MODES.get(window.get('handoffMode')) if window is not None else None])
+                HANDOFF_MODES.get(window.get('handoffMode')) if window is not None else None,
+                window.get('twoPersonSecondRole') if window is not None else None])
         for r in rules['pairs']:
             pairs.append([label,'通用' if r['flightNo']=='*' else r['flightNo'],r['firstRole'],r['secondRole'],SCOPES[r['scope']],MODES[r['mode']]])
         for r in rules['baggage']:
@@ -181,18 +183,19 @@ def read_work_rules(book, data):
         for rules in by_scope.values():rules['baggageWindow']=None
         seen=set()
         header=list(next(book[BAGGAGE_WINDOW_SHEET].values))
-        if header not in (BAGGAGE_WINDOW_HEADER,BAGGAGE_WINDOW_BASIS_HEADER,BAGGAGE_WINDOW_TOLERANCE_HEADER,BAGGAGE_WINDOW_LEGACY_HEADER):
+        if header not in (BAGGAGE_WINDOW_HEADER,BAGGAGE_WINDOW_HANDOFF_HEADER,BAGGAGE_WINDOW_BASIS_HEADER,BAGGAGE_WINDOW_TOLERANCE_HEADER,BAGGAGE_WINDOW_LEGACY_HEADER):
             raise ValueError('大件保障规则表头无效')
         for row in rows(BAGGAGE_WINDOW_SHEET,header):
             label,enabled,start,end,minutes,*extra=row
             tolerance=extra[0] if extra else None
             basis=extra[1] if len(extra)>1 else None
             handoff=extra[2] if len(extra)>2 else None
+            second_role=extra[3] if len(extra)>3 else None
             if label not in by_scope or label in seen or enabled not in {'是','否'}:
                 raise ValueError('大件保障规则设置范围、启用或重复行无效')
             seen.add(label)
             if enabled=='否':
-                if any(v is not None and v!='' for v in (start,end,minutes,tolerance,basis,handoff)):
+                if any(v is not None and v!='' for v in (start,end,minutes,tolerance,basis,handoff,second_role)):
                     raise ValueError('关闭的大件保障规则请清空分钟列，避免误解')
             else:
                 by_scope[label]['baggageWindow']=dict(startBeforeMinutes=start,endBeforeMinutes=end,rotationMinutes=minutes)
@@ -206,6 +209,8 @@ def read_work_rules(book, data):
                     if handoff not in HANDOFF_MODES.values():
                         raise ValueError('大件交接方式无效')
                     by_scope[label]['baggageWindow']['handoffMode']=next(k for k,v in HANDOFF_MODES.items() if v==handoff)
+                if second_role is not None and second_role!='':
+                    by_scope[label]['baggageWindow']['twoPersonSecondRole']=second_role
     if FORBIDDEN_SHEET in found:
         entries={};scopes=FLOW_FLIGHT_SCOPE_LABELS
         for rules in by_scope.values():rules['forbiddenHandoffs']=[]

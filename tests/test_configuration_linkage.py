@@ -145,7 +145,7 @@ class ConfigurationLinkageTests(unittest.TestCase):
                 self.assertEqual(parse_minutes(end),max(t.end for t in scenario.tasks))
 
     def test_time_basis_excel_and_backup_survive_actual_use_and_old_import(self):
-        payload=configuration();payload['workRules']={'pairs':[],'baggage':[],
+        payload=configuration();payload['peopleTeamLeaders']={'甲':False,'乙':True};payload['workRules']={'pairs':[],'baggage':[],
             'baggageWindow':dict(timeBasis='flight-window',startBeforeMinutes=180,endBeforeMinutes=60,rotationMinutes=60,remainderToleranceMinutes=15)}
         day = payload['day']
         role = '大件行李拦截'
