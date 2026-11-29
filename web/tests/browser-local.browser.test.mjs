@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {assertWorkRelationsDraft} from './work-relations-assertions.mjs';
 import {test} from "node:test";
 import {createServer} from "node:http";
 import {spawn, execFileSync} from "node:child_process";
@@ -443,15 +444,7 @@ print(json.dumps(configuration([preference(targets=['登机核验']),preference(
   for(const role of relationsState.configuration.roleConfigs)if(!relationsFixture.day.roleNames.includes(role.roleName))await command('B','save-role',{...role,requiredCount:0});
   relationsState=await state('B');let relationsPlan=relationsState.plans[relationsState.selectedPlanId];
   await command('B','save-handoff-preferences',{preferences:[{flightNo:'*',arrivalRole:'大件行李拦截',boardingRoles:['入境申报','登机1','登机2'],enabled:true,ordered:true}]});
-  const checkFlowDraft=plan=>{
-    assert.equal(plan.valid,true,JSON.stringify(plan.issues));
-    assert.equal(plan.draft.length,6);
-    const sourceIds=new Set(plan.schedule.tasks.filter(t=>t.flightId==='A').map(t=>t.id));
-    const otherIds=new Set(plan.schedule.tasks.filter(t=>t.flightId==='B').map(t=>t.id));
-    const sourcePeople=new Set(plan.draft.filter(a=>sourceIds.has(a.taskId)).map(a=>a.memberId));
-    assert.ok(plan.draft.filter(a=>otherIds.has(a.taskId)).every(a=>!sourcePeople.has(a.memberId)),'同班接续补齐，不能借给重叠航班');
-    assert.deepEqual(plan.taskHandoffOptions,[],'流程不要求逐项接岗确认');
-  };
+  const checkFlowDraft=assertWorkRelationsDraft;
   relationsPlan=await solveCoverage();checkFlowDraft(relationsPlan);
   await command('B','adopt',{},relationsPlan.id);
   const relationsFile=await evaluate(`fetch('/api/groups/B/workspace/configuration/export/${relationsPlan.id}').then(r=>r.arrayBuffer()).then(b=>btoa(String.fromCharCode(...new Uint8Array(b))))`);

@@ -66,6 +66,32 @@ def setup(work):
 
 
 class WorkRelationsTests(unittest.TestCase):
+    def test_completed_early_baggage_can_support_next_flight_but_actual_overlaps_fail(self):
+        from gate_schedule.workspace_document import plan_scenario
+        root=Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory(dir=root/'.tmp',prefix='flow-assertion-') as folder:
+            work=Workbench(Path(folder)/'work.db')
+            state=setup(work);pid=state['selectedPlanId']
+            state=work.execute(state['revision'],'save-handoff-preferences',{'preferences':[
+                {'flightNo':'*','arrivalRole':'大件行李拦截','boardingRoles':['入境申报','登机1','登机2'],'enabled':True,'ordered':True}]})
+            state=work.execute(state['revision'],'solve',{},pid)
+            scenario,issues=plan_scenario(work.backup()['state']['plans'][pid])
+            self.assertEqual([],issues)
+            ordinary={(t.flight_id,t.role_id):t.id for t in scenario.tasks if t.role_id!='大件行李拦截'}
+            baggage=sorted((t for t in scenario.tasks if t.role_id=='大件行李拦截'),key=lambda t:t.start)
+            self.assertEqual([(480,540),(540,600),(600,660)],[(t.start,t.end) for t in baggage])
+            # The same real validator accepts both alternatives; only the first
+            # baggage segment finishes before B's ordinary role starts.
+            for early_member in ('coverage-1','coverage-2'):
+                assignments=(Assignment(ordinary['A','入境申报'],'coverage-0'),
+                    Assignment(ordinary['A','登机1'],'coverage-1'),
+                    Assignment(ordinary['B','登机2'],'coverage-2'),
+                    Assignment(baggage[0].id,early_member),
+                    Assignment(baggage[1].id,'coverage-0'),Assignment(baggage[2].id,'coverage-0'))
+                self.assertEqual([],validate_schedule(scenario,assignments))
+                broken=tuple(replace(a,member_id='coverage-2') if a.task_id==baggage[2].id else a for a in assignments)
+                self.assertIn('overlap',{i.code for i in validate_schedule(scenario,broken)})
+
     def test_fragmented_rotation_releases_all_fragments_only_after_its_final_segment(self):
         from gate_schedule.domain import task_handoff_key, task_handoff_possible
         s=replace(scene(),work_rules=rules());tasks={t.id:t for t in s.tasks}
