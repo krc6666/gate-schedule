@@ -559,7 +559,7 @@ def update_imported_day(
     if role_configs is None:
         configs = day.role_configs
     else:
-        configs = [ImportedRoleConfig(item["roleName"], item.get("requiredCount"), item.get("workMode", "timed"), item.get("concurrent", False), item.get("exclusiveSameFlight", False), item.get('relativeTiming')) for item in role_configs]
+        configs = [ImportedRoleConfig(item["roleName"], item.get("requiredCount"), item.get("workMode", "timed"), item.get("concurrent", False), item.get("exclusiveSameFlight", False), item.get('relativeTiming'), item.get('flightTimings')) for item in role_configs]
     members = day.member_configs if member_configs is None else tuple(
         ImportedMemberConfig(item["memberName"], tuple(item["eligibleRoleNames"])) for item in member_configs
     )
@@ -703,7 +703,59 @@ def _read_flight_dedication(book, day):
     return replace(day, cells=tuple(replace(cell, exclusive_same_flight_override=values.get((cell.flight_no, cell.role_name))) for cell in day.cells))
 
 
+def _write_flight_timings(book, roles, title='航班岗位时间特例'):
+    if not any(role.get('flightTimings') is not None for role in roles):
+        return
+    sheet = book.create_sheet(title)
+    sheet.append(['岗位', '航班号', '开始偏移（分钟）', '结束偏移（分钟）', '起降基准'])
+    for role in roles:
+        if 'flightTimings' not in role:
+            continue
+        if not role['flightTimings']:
+            sheet.append([role['roleName']])
+        for number, rule in (role['flightTimings'] or {}).items():
+            sheet.append([role['roleName'], number, rule['offsetMinutes'] if rule else 0,
+                          rule['offsetMinutes'] + rule['durationMinutes'] if rule else None,
+                          rule['anchor'] if rule else 'arrival'])
+
+
+def _read_flight_timings(book, roles, title='航班岗位时间特例', *, authoritative=True):
+    if title not in book.sheetnames:
+        return
+    from .domain import validate_flight_timings
+    sheet = book[title]
+    if [c.value for c in sheet[1]] != ['岗位', '航班号', '开始偏移（分钟）', '结束偏移（分钟）', '起降基准']:
+        raise ValueError(f'{title}表头无效')
+    by_role = {r['roleName']: r for r in roles}
+    # A present table is authoritative, including explicit empty maps.
+    if authoritative:
+        for role in roles:
+            role['flightTimings'] = {}
+    seen = set()
+    for name, number, start, end, anchor in sheet.iter_rows(min_row=2, values_only=True):
+        if all(v in (None, '') for v in (name, number, start, end, anchor)):
+            continue
+        if name not in by_role:
+            raise ValueError(f'{title}引用未知岗位')
+        by_role[name].setdefault('flightTimings', {})
+        if number in (None, ''):
+            if any(v not in (None, '') for v in (start, end, anchor)) or (name, '') in seen:
+                raise ValueError(f'{title}空映射行无效或重复')
+            seen.add((name, ''))
+            continue
+        number = ''.join(str(number).split()).upper()
+        if (name, number) in seen:
+            raise ValueError(f'{title}同航班同岗位只能有一条特例')
+        seen.add((name, number))
+        if type(start) is not int or anchor not in {'arrival', 'departure'} or (end not in (None, '') and type(end) is not int):
+            raise ValueError(f'{title}须填写整数偏移和明确基准')
+        rule = None if end in (None, '') else dict(anchor=anchor, offsetMinutes=start, durationMinutes=end-start)
+        validate_flight_timings({number: rule})
+        by_role[name]['flightTimings'][number] = rule
+
+
 def _write_relative_times(book, day):
+    _write_flight_timings(book, imported_day_to_dict(day)['roleConfigs'])
     rules = book.create_sheet('相对岗位时间')
     rules.append(['岗位', '起降基准', '开始偏移分钟', '结束偏移分钟'])
     for config in day.role_configs:
@@ -788,8 +840,11 @@ def _read_relative_times(book, day):
         flow = json.loads(version_map['流程顺延'])
         from .domain import validate_handoff_preferences
         validate_handoff_preferences(flow)
+    role_documents = imported_day_to_dict(day)['roleConfigs']
+    _read_flight_timings(book, role_documents, authoritative=False)
+    flight_rules = {r['roleName']: r.get('flightTimings') for r in role_documents}
     return replace(day,
-        role_configs=tuple(replace(r, relative_timing=rules.get(r.role_name)) for r in day.role_configs),
+        role_configs=tuple(replace(r, relative_timing=rules.get(r.role_name), flight_timings=flight_rules[r.role_name]) for r in day.role_configs),
         flights=tuple(replace(f, arrival_time=bases.get(f.flight_no, (None, None))[0], departure_time=bases.get(f.flight_no, (None, None))[1]) for f in day.flights),
         dedicated_flight_protection=version_map['专岗跨航班保护'] == '是',
         strict_task_intervals=version_map.get('严格岗位时段', '否') == '是',
@@ -1163,8 +1218,9 @@ def validate_complete_configuration(data):
     supplied_roles = {r["roleName"]: r for r in data["day"].get("roleConfigs", [])}
     for role in result["day"]["roleConfigs"]:
         supplied = supplied_roles.get(role["roleName"], {})
-        if 'relativeTiming' in supplied:
-            role['relativeTiming'] = deepcopy(supplied['relativeTiming'])
+        for field in ('relativeTiming', 'flightTimings'):
+            if field in supplied:
+                role[field] = deepcopy(supplied[field])
         if "exclusiveSameFlight" in supplied:
             role["exclusiveSameFlight"] = supplied["exclusiveSameFlight"]
     if "weeklyFlightPresets" in data:
@@ -1234,10 +1290,10 @@ def validate_complete_configuration(data):
         if not isinstance(overrides, dict) or set(overrides) - {"roleConfigs", "qualifications", "settings"}:
             raise ValueError("当天配置例外字段无效")
         roles = overrides.get("roleConfigs", [])
-        if not isinstance(roles, list) or any(not isinstance(r, dict) or (set(r) - {"exclusiveSameFlight", "relativeTiming"}) != {"roleName", "requiredCount", "workMode", "concurrent"} or r["roleName"] not in day.role_names for r in roles) or len(roles) != len({r["roleName"] for r in roles}):
+        if not isinstance(roles, list) or any(not isinstance(r, dict) or (set(r) - {"exclusiveSameFlight", "relativeTiming", "flightTimings"}) != {"roleName", "requiredCount", "workMode", "concurrent"} or r["roleName"] not in day.role_names for r in roles) or len(roles) != len({r["roleName"] for r in roles}):
             raise ValueError("当天岗位配置引用无效或重复")
         for r in roles:
-            ImportedRoleConfig(r["roleName"], r["requiredCount"], r["workMode"], r["concurrent"], r.get("exclusiveSameFlight", False), r.get('relativeTiming'))
+            ImportedRoleConfig(r["roleName"], r["requiredCount"], r["workMode"], r["concurrent"], r.get("exclusiveSameFlight", False), r.get('relativeTiming'), r.get('flightTimings'))
             if r["requiredCount"] is not None and (type(r["requiredCount"]) is not int or r["requiredCount"] < 0):
                 raise ValueError("当天岗位例外人数必须为空或非负整数")
         qualifications = overrides.get("qualifications", [])
@@ -1411,6 +1467,7 @@ def export_complete_configuration(data, *, history_schedules=None):
                 if 'relativeTiming' in role:
                     rule = role['relativeTiming']
                     relative_daily.append([role['roleName'], *( [rule['anchor'], rule['offsetMinutes'], rule['durationMinutes']] if rule is not None else [None, None, None])])
+        _write_flight_timings(book, overrides.get('roleConfigs', []), '当天航班时间特例')
         daily = book.create_sheet("当天岗位例外")
         daily.append(["岗位", "同时需要人数", "工作方式", "可兼任", "同航班专岗专人"])
         for r in overrides.get("roleConfigs", []):
@@ -1681,6 +1738,8 @@ def import_complete_configuration(content):
             relative = {r.role_name: r.relative_timing for r in day.role_configs}
             for role in data['day']['roleConfigs']:
                 role['relativeTiming'] = relative[role['roleName']]
+        if '航班岗位时间特例' in book.sheetnames:
+            _read_flight_timings(book, data['day']['roleConfigs'])
         if "岗位性质" in book.sheetnames and "同航班专岗专人" in [_text(c.value) for c in book["岗位性质"][1]]:
             header = ["岗位", "工作方式", "同航班专岗专人"] if _text(book['岗位性质'].cell(1, 3).value) == '同航班专岗专人' else ["岗位", "工作方式", "岗位性质", "同航班专岗专人"]
             flags = {_text(row[0]): row[-1] == "是" for row in rows("岗位性质", header)}
@@ -1927,6 +1986,10 @@ def import_complete_configuration(content):
                     raise ValueError('当天相对时间例外须引用唯一的当天岗位例外')
                 seen.add(role)
                 by_role[role]['relativeTiming'] = None if all(v in (None, '') for v in (anchor, offset, duration)) else {'anchor': _text(anchor), 'offsetMinutes': offset, 'durationMinutes': duration}
+        if '当天航班时间特例' in book.sheetnames:
+            if 'dayOverrides' not in data:
+                raise ValueError('当天航班时间特例须配套当天岗位例外')
+            _read_flight_timings(book, data['dayOverrides']['roleConfigs'], '当天航班时间特例')
         if imported_history is not None:
             data["history"] = imported_history
         from .work_rules_excel import read_work_rules

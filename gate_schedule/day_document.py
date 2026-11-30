@@ -50,6 +50,7 @@ def imported_day_to_dict(day: ImportedDay) -> dict:
         "roleConfigs": [
             {"roleName": config.role_name, "requiredCount": config.required_count, **({"exclusiveSameFlight": True} if config.exclusive_same_flight else {}), **({"workMode": config.work_mode, "concurrent": config.concurrent} if day.attendance_mode == "duty" or config.work_mode != "timed" or config.concurrent else {})}
             | ({'relativeTiming': config.relative_timing} if config.relative_timing is not None else {})
+            | ({'flightTimings': config.flight_timings} if config.flight_timings is not None else {})
             for config in day.role_configs
         ],
         "cells": [
@@ -115,7 +116,7 @@ def imported_day_from_dict(data: dict) -> ImportedDay:
             for item in data.get("memberConfigs", [])
         ),
         role_configs=tuple(
-            ImportedRoleConfig(item["roleName"], item.get("requiredCount"), item.get("workMode", "timed"), item.get("concurrent", False), item.get("exclusiveSameFlight", False), item.get('relativeTiming'))
+            ImportedRoleConfig(item["roleName"], item.get("requiredCount"), item.get("workMode", "timed"), item.get("concurrent", False), item.get("exclusiveSameFlight", False), item.get('relativeTiming'), item.get('flightTimings'))
             for item in data.get("roleConfigs", [])
         ),
         cells=tuple(

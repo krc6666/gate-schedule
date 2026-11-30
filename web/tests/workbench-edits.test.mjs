@@ -26,7 +26,10 @@ function fixture() {
       if(action==='save-duty-settings')state.dutyRoster=payload;
       if(action==='save-role-timings')for(const row of payload.roles){
         const role=state.configuration.roleConfigs?.find(r=>r.roleName===row.roleName);
-        if(role)role.relativeTiming=row.relativeTiming;
+        if(role && row.flightNo){
+          role.flightTimings ??={};
+          if(row.inherit)delete role.flightTimings[row.flightNo];else role.flightTimings[row.flightNo]=row.relativeTiming;
+        }else if(role)role.relativeTiming=row.relativeTiming;
       }
       edits.committed(action,plan);
       return true;
@@ -49,6 +52,26 @@ test('专岗支援阈值统一保存、失败保留草稿、旧值不覆盖新�
   assert.equal(h.commands.at(-1).payload.dedicatedSupportThreshold,4);
   assert.equal(h.state.dedicatedSupportThreshold,4);
   assert.equal(e.hasChanges,false);
+});
+
+test('航班时间特例和通用同批保存，删除继承与完整窗口分开，旧规则草稿保留新特例',async()=>{
+  const {edits,state,commands}=fixture();
+  state.configuration.roleConfigs=[{roleName:'入境申报',relativeTiming:{anchor:'arrival',offsetMinutes:0,durationMinutes:50},flightTimings:{KE0166:null}}];
+  edits.settings.configuration=structuredClone(state.configuration);
+  edits.roleTimings.set('入境申报',{start:'0',end:'55'});
+  edits.roleTimings.set('cx',{roleName:'入境申报',flightNo:'CX937',start:'0',end:'70'});
+  edits.roleTimings.set('ke',{roleName:'入境申报',flightNo:'KE0166',start:'0',end:'',inherit:true});
+  assert.equal(await edits.save('timings'),true);
+  assert.equal(commands.length,1);
+  assert.deepEqual(commands[0].payload.roles,[
+    {roleName:'入境申报',relativeTiming:{anchor:'arrival',offsetMinutes:0,durationMinutes:55}},
+    {roleName:'入境申报',flightNo:'CX937',relativeTiming:{anchor:'arrival',offsetMinutes:0,durationMinutes:70}},
+    {roleName:'入境申报',flightNo:'KE0166',relativeTiming:null,inherit:true}]);
+  assert.equal(await edits.save('rules'),true);
+  assert.deepEqual(commands[1].payload.configuration.roleConfigs[0].flightTimings,{CX937:{anchor:'arrival',offsetMinutes:0,durationMinutes:70}});
+  edits.roleTimings.set('cx',{roleName:'入境申报',flightNo:'CX937',start:'0',end:''});
+  assert.equal(await edits.save('timings'),true);
+  assert.deepEqual(commands[2].payload.roles,[{roleName:'入境申报',flightNo:'CX937',relativeTiming:null}]);
 });
 
 test('岗位时间批量草稿：非法时段全批拒绝、失败保留、统一单次提交和离开保护',async()=>{

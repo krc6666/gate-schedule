@@ -285,13 +285,15 @@ class Workbench:
         if not isinstance(incoming_roles, list) or any(not isinstance(r, dict) for r in incoming_roles):
             raise WorkspaceError('岗位时间配置必须为岗位列表')
         for incoming in incoming_roles:
-            if 'relativeTiming' not in incoming:
+            if not any(field in incoming for field in ('relativeTiming', 'flightTimings')):
                 continue
             role = next((r for r in state['configuration']['roleConfigs'] if r['roleName'] == incoming.get('roleName')), None)
             if role is None:
                 raise WorkspaceError('相对时间引用未知岗位，请刷新后重试')
-            ImportedRoleConfig(role['roleName'], role['requiredCount'], relative_timing=incoming['relativeTiming'])
-            role['relativeTiming'] = deepcopy(incoming['relativeTiming'])
+            ImportedRoleConfig(role['roleName'], role['requiredCount'], relative_timing=incoming.get('relativeTiming'), flight_timings=incoming.get('flightTimings'))
+            for field in ('relativeTiming', 'flightTimings'):
+                if field in incoming:
+                    role[field] = deepcopy(incoming[field])
         state["configuration"].update(rotationEnabled=settings.enabled, rotationMinutes=settings.interval_minutes, transitionMinutes=transition)
 
     def _save_day_input(self, state, plan, payload):
@@ -438,23 +440,39 @@ class Workbench:
             state['relaxedShiftSettings'] = validate_relaxed_shift_settings(
                 {**state['relaxedShiftSettings'], 'statisticsFlightNos': payload['flightNos']})
         elif action == 'save-role-timings':
-            from .domain import validate_relative_timing
+            from .domain import validate_relative_timing, validate_flight_timings
             rows = payload.get('roles')
             roles = {r['roleName']:r for r in state['configuration']['roleConfigs']}
             seen = set()
             if not isinstance(rows, list) or not rows:
                 raise WorkspaceError('请提供需要保存的岗位时间')
             for row in rows:
-                if not isinstance(row, dict) or set(row) != {'roleName', 'relativeTiming'}:
+                if (not isinstance(row, dict) or not {'roleName', 'relativeTiming'} <= set(row)
+                        or set(row) - {'roleName', 'relativeTiming', 'flightNo', 'inherit'}):
                     raise WorkspaceError('岗位时间资料无效，原配置未改变')
                 name = row['roleName']
-                if not isinstance(name, str) or name not in roles or name in seen or name == '大件行李拦截':
+                flight_no = row.get('flightNo')
+                if 'flightNo' in row:
+                    if not isinstance(flight_no, str):
+                        raise WorkspaceError('航班岗位时间特例须填写完整航班号')
+                    validate_flight_timings({flight_no: row['relativeTiming']})
+                identity = (name, flight_no)
+                if not isinstance(name, str) or name not in roles or identity in seen or name == '大件行李拦截':
                     raise WorkspaceError('岗位时间包含未知、重复或大件岗位，原配置未改变')
-                seen.add(name)
+                seen.add(identity)
+                if 'inherit' in row and (type(row['inherit']) is not bool or flight_no is None):
+                    raise WorkspaceError('只有航班特例可删除并恢复继承')
                 timing = validate_relative_timing(row['relativeTiming'])
                 if timing is not None and timing['anchor'] != 'arrival':
                     raise WorkspaceError('新岗位时间须以航班保障开始为基准')
-                if timing is None:
+                if flight_no is not None:
+                    overrides = roles[name].get('flightTimings') or {}
+                    roles[name]['flightTimings'] = overrides
+                    if row.get('inherit', False):
+                        overrides.pop(flight_no, None)
+                    else:
+                        overrides[flight_no] = deepcopy(timing)
+                elif timing is None:
                     roles[name].pop('relativeTiming', None)
                 else:
                     roles[name]['relativeTiming'] = deepcopy(timing)
@@ -524,10 +542,10 @@ class Workbench:
                 if count is not None and (type(count) is not int or count < 0):
                     raise WorkspaceError("岗位人数必须为空、0或正整数")
                 role["requiredCount"] = count
-            for key in ("workMode", "concurrent", "exclusiveSameFlight", "relativeTiming"):
+            for key in ("workMode", "concurrent", "exclusiveSameFlight", "relativeTiming", "flightTimings"):
                 if key in payload:
                     role[key] = payload[key]
-            ImportedRoleConfig(name, role["requiredCount"], role.get("workMode", "timed"), role.get("concurrent", False), role.get("exclusiveSameFlight", False), role.get('relativeTiming'))
+            ImportedRoleConfig(name, role["requiredCount"], role.get("workMode", "timed"), role.get("concurrent", False), role.get("exclusiveSameFlight", False), role.get('relativeTiming'), role.get('flightTimings'))
             if 'exclusiveSameFlight' in payload:
                 role.update(single_switch_role_settings(role))
             if "qualifiedMemberIds" in payload:

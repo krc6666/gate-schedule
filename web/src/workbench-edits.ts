@@ -88,6 +88,8 @@ export class WorkbenchEdits {
         for (const role of configuration.roleConfigs) {
           const current=saved.roleConfigs.find(item=>item.roleName===role.roleName);
           if (current) role.relativeTiming=current.relativeTiming ?? null;
+          if (current?.flightTimings !== undefined) role.flightTimings=structuredClone(current.flightTimings);
+          else delete role.flightTimings;
         }
       }
     }

@@ -1,3 +1,15 @@
+## 航班岗位时间特例（2026-11-30）
+
+| 输入/owner | 消费者与生效时机 | 验证 |
+| --- | --- | --- |
+| domain.ImportedRoleConfig.flight_timings / role_flight_timing | 精确航班覆盖通用；null完整窗口，缺项继承；当天显式起止和大件窗口优先 | tests.test_flight_timings |
+| save-role-timings / 配置页同一批次 | 原子保存通用与航班特例；删除恢复继承；失败保留输入 | 后端原子拒绝与浏览器保存/重开 |
+| day_document / apply-config / 新计划 | 保存不追改旧草稿/正式；载入基础并重排生效 | 快照保持、迁移实际任务核对 |
+| imported_task_timing → Scenario | 候选池、solver、人工修改、补缺、独立validator、输出共用实际任务，不另写匹配判断 | 合法结果与故意跨班重叠反向回归 |
+| configuration_transfer / excel_io / 备份/云文档 | 可见Excel特例表与当天快照、JSON、空库导入/重启/恢复；旧格式缺字段保留本机，无本机则无特例，空映射清除 | 配置传播闭环D01/D02/V04，验收状态见plan顶部 |
+
+---
+
 # 未变历史校验复用（2026-11-29，性能，不新增硬规则）
 
 | 消费者 | 处理与证据 |

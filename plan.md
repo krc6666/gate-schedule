@@ -1,3 +1,36 @@
+# 当前任务：航班岗位时间特例（2026-11-30，开发与隔离验收完成）
+
+2026-11-30，Owner调用unattended，授权开发前文确认的岗位时间航班特例，不授权提交/发布/真实资料修改。工作树已有字号相关修改，保留。
+
+需求例：入境申报通用结束50分钟，CX937结束70分钟；其他航班和岗位继承通用。精确航班号跨日长期适用，不加入系列匹配。特例结束留空明确为完整航班；删除才恢复继承。原显式当天实际起止仍优先；大件专用窗口不变。依据本次离席委托代选，理由是与现有岗位时间、快照和特例操作一致，简单可撤销。
+
+设计：ImportedRoleConfig增加可选flightTimings（航班号→relativeTiming或null），domain唯一解释覆盖；缺映射继承，空映射清除，null完整窗口。所有构造/JSON/Excel/快照传播；旧导入缺字段保留本机，空机无特例。配置页同一保存按钮原子批量保存通用/新增/编辑/删除，失败保留草稿。设置后载入基础配置并重排；旧草稿和正式不追改。
+
+职责清晰、无结构重组，不触发架构skill。使用project-dev/plan/karpathy-guidelines（限制范围与验证），命中G01/G02/G05/G06、D01/D02、V03/V04。传播：配置→保存→新计划/载入基础→领域任务→solver/候选/人工/validator→导出/归档；Excel可编辑工作表、JSON、完整备份、云文档恢复→重启→实际计算。
+
+- [x] 先红覆盖与保存/迁移回归
+- [x] 领域/保存/Excel/快照/旧格式
+- [x] 界面草稿/统一保存/错误/宽窄屏
+- [x] 后端全量与前端、dev.py和静态WASM隔离页面
+- [x] 运行包/文档/差异收口
+
+未验：Owner真实云/现场、实体换设备。不得重启Owner服务或写真实资料。
+
+最终验收：后端全量772项209.022秒全部通过（.tmp/flight-timing-backend-final.log）；前端134项单元全部通过（18.315秒，.tmp/flight-timing-unit-full.log）。首轮含全部旧浏览器178项仅过期文案子用例与父项失败，修正后该完整浏览器文件13项78.287秒全过（.tmp/flight-timing-relative-browser-final.log），其余首轮通过项未重复运行，不将其宣称为最终整套一次全绿。新特例最终dev.py隔离页面29.958秒、静态云/WASM29.844秒全链通过（.tmp/flight-timing-{dev,static}-delivery.log）；含真实新增/编辑/失败保留、重复保护、1440/390宽度、实际两任务、合法求解与人工同人重叠拒绝、Excel空库导入/模拟云保存重登/实际重排、结束留空完整航班、删除恢复通用及旧正式保持。
+
+普通/browser/cloud及TS构建通过，三份35模块运行包与最终源码逐字节一致（.tmp/flight-timing-runtime-verified.log）。已审视宽窄截图，spec/README/HANDOFF/history及传播矩阵同步，git diff --check通过。新代码未新增依赖、未写真实配置/云/Owner服务，保留任务开始前的字号等改动。未commit/push/发布/部署，旧快捷方式未更新。
+
+实际命令：本仓.venv-local Python -X utf8 -B -m unittest discover -s tests -v（PYTHONPATH含本仓和tests）；node --test（全部非.browser.test.mjs文件）；node --test web/tests/relative-rules.browser.test.mjs；GATE_TEST_FLIGHT_TIMING_ONLY=1分别在GATE_TEST_CLOUD_DEV=1和静态模式执行cloud.browser.test.mjs；npm build/build:browser/build:cloud；scripts/prepare-browser.py及运行包逐模块比较。TEMP/TMP均指向本仓.tmp。
+
+未验与风险：Owner真实现场所需分钟、实际云账号、另一实体设备和主观阅读舒适度；无真实业务数据可供现场验收，合成验证不替代人工确认。当前授权开发范围已完成。Owner先保存云资料，再自行重启dev.py并刷新；特例保存后载入当天基础配置并重新排班应用，原正式保持。
+
+
+推送授权更新：Owner随后明确要求“完成后推送”，本次已授权提交并推送航班时间特例；前文未授权/未推送是当时记录。原字号调整不纳入本次提交，保留本地。沿仓库既有独立公开main筛选同步，不推送本地历史业务资料，不强推、不启动公网部署；原工作流只自动验证。最终回执见本节后续记录。
+
+推送前独立副本复验：从origin/main构造公开副本，仅同步本次23份文件，保留公开运行资源版本与缓存适配。与远端工作流相同的后端集合59项20.559秒通过，前端134项12.270秒通过，航班特例静态云/WASM完整操作25.708秒通过；源码与本次暂存对象逐文件相符，未纳入原字号调整、真实配置、备份或本地历史。前端首轮因隔离目录缺默认解释器路径失败，显式指定本仓Python后全过，未改产品或断言。CI补充本次领域回归和专门页面检查。证据在.tmp/push-flight-timings-20261130/.tmp/flight-push-*.log。
+
+---
+
 # 2026-11-29 Pages构建失败修复：验收误拒合法大件接续
 
 Owner反馈手动部署46273323673失败。日志确认失败在静态浏览器检查，deploy尚未开始；相同程序源码的自动检查46271960613成功。Node弃用信息为警告，不是失败原因。用户已要求修复直至完成、授权commit/push并调用unattended，本轮继续修复和验证该交付故障。

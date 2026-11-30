@@ -283,6 +283,19 @@ def validate_relative_timing(value):
     return dict(value)
 
 
+def validate_flight_timings(value):
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError('航班岗位时间特例必须按明确航班号保存')
+    for flight_no, timing in value.items():
+        if (not isinstance(flight_no, str) or not flight_no or '*' in flight_no
+                or flight_no != ''.join(flight_no.split()).upper()):
+            raise ValueError('航班岗位时间特例请填写完整航班号，不支持通用或系列')
+        validate_relative_timing(timing)
+    return value
+
+
 @dataclass(frozen=True)
 class BaggageRotationSettings:
     enabled: bool = True
@@ -351,11 +364,22 @@ class ImportedRoleConfig:
     concurrent: bool = False
     exclusive_same_flight: bool = False
     relative_timing: dict | None = None
+    flight_timings: dict | None = None
 
     def __post_init__(self):
         if self.work_mode not in WORK_MODES or type(self.concurrent) is not bool or type(self.exclusive_same_flight) is not bool:
             raise ValueError(f"岗位 {self.role_name} 的工作环节、兼任或专岗专人开关无效")
         validate_relative_timing(self.relative_timing)
+        validate_flight_timings(self.flight_timings)
+        if self.role_name == '大件行李拦截' and self.flight_timings:
+            raise ValueError('大件岗请使用大件保障专用时段')
+
+
+def role_flight_timing(config, flight_no):
+    if config is None:
+        return None
+    key = ''.join(flight_no.split()).upper()
+    return (config.flight_timings or {}).get(key, config.relative_timing)
 
 
 @dataclass(frozen=True)
@@ -491,7 +515,7 @@ def imported_task_timing(day: ImportedDay, cell: ImportedCell):
             if not cell.work_start or not cell.work_end:
                 return None, ValidationIssue('missing_work_time', f'{cell.role_name} / {cell.flight_no} 请填写完整岗位起止', cell.id)
             return (parse_minutes(cell.work_start), parse_minutes(cell.work_end), 'exact'), None
-        relative = config.relative_timing if config else None
+        relative = role_flight_timing(config, cell.flight_no)
         if relative is not None:
             base = flight.window_start if relative['anchor'] == 'arrival' else flight.departure_time
             if base is None:
@@ -510,7 +534,7 @@ def imported_task_timing(day: ImportedDay, cell: ImportedCell):
     if day.flow_preferences is not None:
         start, end = flow_flight_window(flight)
         return (start, end, 'phase'), None
-    relative = config.relative_timing if config else None
+    relative = role_flight_timing(config, cell.flight_no)
     if cell.role_name == '大件行李拦截' and relative is None:
         # Old baggage cells can retain obsolete ordinary-cell times. Shared
         # coverage has always used flight windows unless a new rule opts in.

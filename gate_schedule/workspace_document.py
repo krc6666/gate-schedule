@@ -227,7 +227,7 @@ def validate_document(state, *, validate_undo=True, review_archive=None):
     if not isinstance(roles, list) or len(roles) != len({r["roleName"] for r in roles}):
         raise WorkspaceError("基础岗位重复或无效")
     for role in roles:
-        ImportedRoleConfig(role["roleName"], role["requiredCount"], role.get("workMode", "timed"), role.get("concurrent", False), role.get("exclusiveSameFlight", False), role.get('relativeTiming'))
+        ImportedRoleConfig(role["roleName"], role["requiredCount"], role.get("workMode", "timed"), role.get("concurrent", False), role.get("exclusiveSameFlight", False), role.get('relativeTiming'), role.get('flightTimings'))
         count = role["requiredCount"]
         if not isinstance(role["roleName"], str) or not role["roleName"].strip() or (count is not None and (type(count) is not int or count < 0)):
             raise WorkspaceError("基础岗位名称或人数无效")

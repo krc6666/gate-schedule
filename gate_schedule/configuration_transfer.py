@@ -61,8 +61,9 @@ def _apply_configuration(state, payload):
         if "exclusiveSameFlight" not in role and existing_flags.get(role["roleName"], False):
             role["exclusiveSameFlight"] = True
         existing_role = next((r for r in state['configuration']['roleConfigs'] if r['roleName'] == role['roleName']), {})
-        if 'relativeTiming' not in role and 'relativeTiming' in existing_role:
-            role['relativeTiming'] = deepcopy(existing_role['relativeTiming'])
+        for field in ('relativeTiming', 'flightTimings'):
+            if field not in role and field in existing_role:
+                role[field] = deepcopy(existing_role[field])
     # The imported plan and maintained defaults must use the same retained flags.
     data["day"] = deepcopy(day)
     by_name = {p["name"]: p for p in state["people"] if not p.get("deleted", False)}
@@ -98,6 +99,8 @@ def _apply_configuration(state, payload):
     for role in incoming_roles.values():
         if role.get('relativeTiming') is None:
             role.pop('relativeTiming', None)
+        if not role.get('flightTimings'):
+            role.pop('flightTimings', None)
     for role in day["roleNames"]:
         incoming_roles.setdefault(role, {"roleName": role, "requiredCount": None})
     existing = {r["roleName"]: r for r in config["roleConfigs"]}
@@ -333,6 +336,8 @@ def prepare_export(state, plan_id=None, service_date=None):
             role["exclusiveSameFlight"] = False
     latest_roles = {r["roleName"]: r for r in day["roleConfigs"]}
     for name, role in saved_roles.items():
+        if 'flightTimings' in latest_roles[name] and 'flightTimings' not in role:
+            role['flightTimings'] = {}
         if 'relativeTiming' in latest_roles[name] and 'relativeTiming' not in role:
             role['relativeTiming'] = None
     latest_members = {m["memberName"]: set(m["eligibleRoleNames"]) for m in day["memberConfigs"]}
@@ -353,4 +358,5 @@ def prepare_export(state, plan_id=None, service_date=None):
     for role in payload['day']['roleConfigs']:
         role['exclusiveSameFlight'] = flags[role['roleName']]
         role.setdefault('relativeTiming', None)
+        role.setdefault('flightTimings', {})
     return PreparedExport(validate_complete_configuration(payload))
