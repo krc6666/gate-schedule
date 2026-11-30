@@ -365,7 +365,10 @@ class Workbench:
         elif action == "adjust-priority-count":
             self._adjust_priority_count(state, payload)
         elif action == "save-duty-settings":
-            incoming = validate_duty_roster(payload, {p['id'] for p in state['people']})
+            incoming = deepcopy(payload)
+            if 'eveningPreferences' not in incoming and 'eveningPreferences' in state['dutyRoster']:
+                incoming['eveningPreferences'] = deepcopy(state['dutyRoster']['eveningPreferences'])
+            incoming = validate_duty_roster(incoming, {p['id'] for p in state['people']})
             if incoming['overrides'] != state['dutyRoster']['overrides']:
                 raise WorkspaceError('人工安排请在轮值表逐日修改或恢复，原设置未改变')
             state['dutyRoster'] = incoming
@@ -890,7 +893,8 @@ class Workbench:
         result = solve(scenario, allow_partial=True, previous_roles=previous_roles, priority_counts=counts,
             control=control,
             relaxed_settings=state['relaxedShiftSettings'] if state else None,
-            relaxed_counts=relaxed_counts_before(state, scenario.service_date) if state else {}, duty_member_id=duty)
+            relaxed_counts=relaxed_counts_before(state, scenario.service_date) if state else {}, duty_member_id=duty,
+            duty_preferences=state['dutyRoster'].get('eveningPreferences', []) if state else [])
         values = control.latest if control and control.stopped.is_set() and control.keep else result.assignments
         if control:
             control.stage("独立复查资格、冲突与缺口")
@@ -912,6 +916,18 @@ class Workbench:
         plan["historyReferenceDate"] = previous_date
         problems = [i for i in final_issues if i.severity != 'warning']
         plan["message"] = ("已生成未完成草稿：" + _input_summary(issue_data(scenario, problems)) + "。可保留问题归档或导出。") if problems else "排班已生成并保存，可以调整或继续归档排后天。"
+        if state is not None:
+            from .domain import duty_evening_task_groups
+            groups = duty_evening_task_groups(scenario, state['dutyRoster'].get('eveningPreferences', []))
+            if groups:
+                duty_name = next((m.name for m in scenario.members if m.id == duty), None)
+                matched = next((row for row, tasks in groups if any(a.member_id == duty and a.task_id in tasks for a in values)), None)
+                if matched:
+                    plan['message'] += f"值班晚间岗位：{duty_name}已优先安排{matched['flightNo']}／{matched['roleName']}。"
+                elif duty_name:
+                    plan['message'] += f"值班晚间岗位：{duty_name}未能安排所选岗位，请检查当天需求、资格及时间冲突；原限制仍执行。"
+                else:
+                    plan['message'] += '值班晚间岗位：当天值班人员未配置或未参加本次排班，未应用优先项。'
         dedicated = {t.id for t in scenario.tasks if t.exclusive_same_flight}
         dedicated_shortfalls = [i for i in final_issues if i.code == 'coverage_shortfall' and i.task_id in dedicated]
         if dedicated_shortfalls:

@@ -1,3 +1,4 @@
+import {dutyEveningAcceptance} from './duty-evening-acceptance.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createServer} from 'node:http';
@@ -144,7 +145,7 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
   // Keep the familiar entry name visible while its editor is collapsed.
   // This exercises the actual dev.py entry when GATE_TEST_CLOUD_DEV=1.
   const beforeRuleNavigation=await evaluate('fetch("/api/groups/A/workspace/backup").then(r=>r.json())');
-  if(process.env.GATE_TEST_FLIGHT_TIMING_ONLY==='1'||process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'||process.env.GATE_TEST_ROLE_TIMING_ONLY==='1'||process.env.GATE_TEST_SUPPORT_MODE_ONLY==='1'||process.env.GATE_TEST_HALF_REST_ONLY==='1'||process.env.GATE_TEST_CELL_NOTES_ONLY==='1'||process.env.GATE_TEST_TWO_BAGGAGE_ONLY==='1'||process.env.GATE_TEST_FLEXIBLE_RELEASE_ONLY==='1'||process.env.GATE_TEST_FORBIDDEN_SELECTION_ONLY==='1'){
+  if(process.env.GATE_TEST_DUTY_EVENING_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TIMING_ONLY==='1'||process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'||process.env.GATE_TEST_ROLE_TIMING_ONLY==='1'||process.env.GATE_TEST_SUPPORT_MODE_ONLY==='1'||process.env.GATE_TEST_HALF_REST_ONLY==='1'||process.env.GATE_TEST_CELL_NOTES_ONLY==='1'||process.env.GATE_TEST_TWO_BAGGAGE_ONLY==='1'||process.env.GATE_TEST_FLEXIBLE_RELEASE_ONLY==='1'||process.env.GATE_TEST_FORBIDDEN_SELECTION_ONLY==='1'){
     const state=group=>evaluate(`fetch('/api/groups/${group}/workspace').then(r=>r.json())`);
     const command=async(group,action,payload={},planId)=>{
       const current=await state(group);
@@ -156,7 +157,9 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
       await click('.cloud-more summary');await click('#cloud-logout');await until(()=>holder==='','释放隔离会话');
       await evaluate('location.reload();true');await login();await ready();
     };
-    if(process.env.GATE_TEST_FLIGHT_TIMING_ONLY==='1'){
+    if(process.env.GATE_TEST_DUTY_EVENING_ONLY==='1'){
+      await dutyEveningAcceptance({command,state,evaluate,reload,call});
+    }else if(process.env.GATE_TEST_FLIGHT_TIMING_ONLY==='1'){
       await flightTimingAcceptance({command,state,evaluate,reload,call});
     }else if(process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'){
       await dedicatedThresholdAcceptance({command,state,evaluate,reload,call});

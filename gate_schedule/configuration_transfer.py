@@ -179,6 +179,8 @@ def _apply_configuration(state, payload):
         state["teamLeaderSettings"] = deepcopy(data["teamLeaderSettings"])
     if "dutyRoster" in data:
         incoming = deepcopy(data['dutyRoster'])
+        if 'eveningPreferences' not in incoming and 'eveningPreferences' in state['dutyRoster']:
+            incoming['eveningPreferences'] = deepcopy(state['dutyRoster']['eveningPreferences'])
         identity_map = {identity: by_name[name]['id'] for name, identity in data.get('peopleIds', {}).items()}
         for key in ('dutyMemberIds', 'standbyMemberIds'):
             incoming[key] = [identity_map.get(i, i) for i in incoming[key]]

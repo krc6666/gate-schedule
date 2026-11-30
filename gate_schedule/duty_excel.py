@@ -13,11 +13,15 @@ def write_roster_configuration(book, settings, people_ids):
     for row in settings['overrides']:
         sheet.append([row['date'],*[names.get(i,'') for i in [row['dutyMemberId'],*row['standbyMemberIds']]]])
     # Only explicit human arrangements are configuration; automatic rows regenerate.
+    if 'eveningPreferences' in settings:
+        sheet=book.create_sheet('值班岗位优先');sheet.append(['航班号','岗位','启用'])
+        for row in settings['eveningPreferences']:
+            sheet.append([row['flightNo'],row['roleName'],'是' if row['enabled'] else '否'])
 
 
 def read_roster_configuration(book, data, rows, pairs, yes_no):
     expected={'轮值设置','轮值资质','值班备勤表'}
-    if not expected & set(book.sheetnames):return
+    if not (expected | {'值班岗位优先'}) & set(book.sheetnames):return
     if not expected <= set(book.sheetnames) or 'peopleIds' not in data:
         raise ValueError('轮值设置、轮值资质、值班备勤表及人员身份必须完整保留')
     settings={}
@@ -38,3 +42,6 @@ def read_roster_configuration(book, data, rows, pairs, yes_no):
         if any(n and n not in ids for n in names):raise ValueError('值班备勤表包含未知姓名')
         overrides.append({'date':str(day),'dutyMemberId':ids.get(duty),'standbyMemberIds':[ids.get(one),ids.get(two)]})
     data['dutyRoster']={'enabled':yes_no(settings['启用值班备勤']),'anchorDate':str(settings['基准工作日']),**qualified,'overrides':overrides}
+    if '值班岗位优先' in book.sheetnames:
+        data['dutyRoster']['eveningPreferences']=[{'flightNo':flight,'roleName':role,'enabled':yes_no(enabled)}
+            for flight,role,enabled in rows('值班岗位优先',['航班号','岗位','启用'])]

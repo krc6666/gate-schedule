@@ -93,8 +93,10 @@ def _priority_costs(model, scenario, variables, previous_roles, priority_counts,
     return (sum(repeats), repeat_bound), (sum(monthly), monthly_bound), (sum(previous), previous_bound)
 
 
-def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=False, previous_roles=frozenset(), handoff_preferences=(), priority_counts=None, control=None, relaxed_settings=None, relaxed_counts=None, duty_member_id=None) -> SolveResult:
+def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=False, previous_roles=frozenset(), handoff_preferences=(), priority_counts=None, control=None, relaxed_settings=None, relaxed_counts=None, duty_member_id=None, duty_preferences=()) -> SolveResult:
     started = monotonic()
+    from .domain import duty_evening_task_groups
+    duty_groups = duty_evening_task_groups(scenario, duty_preferences)
     # A new plan carries its complete flow contract in the Scenario snapshot.
     # The separate argument remains an adapter for legacy snapshots only; it
     # must not be a second source of truth for the new contract.
@@ -127,13 +129,14 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
         if needs_balance:
             baseline = solve(scenario, min(1.5, time_limit_seconds / 2), allow_partial=allow_partial,
                 previous_roles=previous_roles, handoff_preferences=legacy_handoff_preferences,
-                priority_counts=priority_counts, control=control)
+                priority_counts=priority_counts, control=control, duty_member_id=duty_member_id, duty_preferences=duty_preferences)
             if baseline.status not in ('OPTIMAL', 'FEASIBLE'):
                 # No opportunity budget exists yet; give the original model
                 # the remaining budget, without inventing empty-day rest.
                 return solve(scenario, max(.01, time_limit_seconds - (monotonic() - started)),
                     allow_partial=allow_partial, previous_roles=previous_roles,
-                    handoff_preferences=legacy_handoff_preferences, priority_counts=priority_counts, control=control)
+                    handoff_preferences=legacy_handoff_preferences, priority_counts=priority_counts, control=control,
+                    duty_member_id=duty_member_id, duty_preferences=duty_preferences)
             if control and control.stopped.is_set():
                 return baseline
 
@@ -394,6 +397,17 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
         leader_ids = {m.id for m in scenario.members if m.team_leader}
         leader_choices = [v for (member, _), v in variables.items() if member in leader_ids]
         priority_costs = ((sum(leader_choices), len(leader_choices)), *priority_costs)
+    # Reward only the best matched alternative, never accumulate rewards for
+    # taking all listed jobs. Coverage remains above this soft preference.
+    if duty_member_id and duty_groups:
+        bound = len(duty_groups)
+        choices = [rank + bound * (1 - variables[duty_member_id, task_id])
+            for rank, (_, task_ids) in enumerate(duty_groups) for task_id in task_ids
+            if (duty_member_id, task_id) in variables]
+        if choices:
+            best = model.new_int_var(0, bound, 'duty_evening_best_rank')
+            model.add_min_equality(best, [bound, *choices])
+            priority_costs = ((best, bound), *priority_costs)
     # Domain owns dedicated/flight-end/role ordering, including shared tasks.
     ordinary_groups, leave_empty_groups = coverage_optimization_groups(scenario) if allow_partial else ((), ())
     def coverage_costs(groups):

@@ -506,3 +506,9 @@
   .role-timing-table td[data-label]::before{content:attr(data-label);color:#52606f;font-size:12px}
   .role-timing-table td:last-child{justify-content:flex-end}
 }
+/* Duty evening alternatives share the roster save and fit a narrow screen. */
+.duty-evening-row { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; padding: .65rem 0; border-bottom: 1px solid var(--border-color, #dee2e6); }
+.duty-evening-row label { min-width: 0; max-width: 100%; }
+.duty-evening-row input:not([type="checkbox"]), .duty-evening-row select { width: 100%; max-width: 100%; }
+#duty-evening-settings { min-width: 0; margin: 1rem 0; }
+@media (max-width: 600px) { .duty-evening-row > label:has(select), .duty-evening-row > label:has(input[list]) { width: 100%; } }

@@ -17,7 +17,7 @@ def validate_duty_roster(value, member_ids=None):
     from datetime import date
     from copy import deepcopy
     fields = {"enabled", "anchorDate", "dutyMemberIds", "standbyMemberIds", "overrides"}
-    if not isinstance(value, dict) or set(value) != fields or type(value["enabled"]) is not bool:
+    if not isinstance(value, dict) or not fields <= set(value) or set(value) - fields - {'eveningPreferences'} or type(value["enabled"]) is not bool:
         raise ValueError("值班备勤设置字段不完整")
     def iso(text):
         if not isinstance(text, str) or date.fromisoformat(text).isoformat() != text:
@@ -48,7 +48,38 @@ def validate_duty_roster(value, member_ids=None):
         occupied = [i for i in ids if i is not None]
         if len(occupied) != len(set(occupied)) or member_ids is not None and set(occupied)-set(member_ids):
             raise ValueError("值班与两名备勤不能重复或引用未知人员")
+    validate_duty_evening_preferences(value.get('eveningPreferences', []))
     return deepcopy(value)
+
+
+def validate_duty_evening_preferences(value):
+    """Ordered alternatives for one duty member, never mandatory assignments."""
+    if not isinstance(value, (list, tuple)):
+        raise ValueError('值班晚间岗位优先项必须为列表')
+    seen = set()
+    for row in value:
+        if not isinstance(row, dict) or set(row) != {'flightNo', 'roleName', 'enabled'}:
+            raise ValueError('值班晚间岗位优先项字段无效')
+        if type(row['enabled']) is not bool or any(not isinstance(row[k], str) or not row[k].strip() or row[k] != row[k].strip() for k in ('flightNo', 'roleName')):
+            raise ValueError('值班晚间岗位须填写完整航班号、岗位及启用状态')
+        key = (row['flightNo'].upper(), row['roleName'])
+        if key in seen:
+            raise ValueError('值班晚间岗位优先项重复')
+        seen.add(key)
+    return value
+
+
+def duty_evening_task_groups(scenario, preferences):
+    """Selected flight/role is the evening scope; shared turns match real coverage.
+
+    A match means at least one turn, not every turn or every alternative.
+    Missing flights/roles stay portable and simply cannot match on that day.
+    """
+    validate_duty_evening_preferences(preferences)
+    flight_nos = {f.id: f.flight_no.upper() for f in scenario.flights}
+    return tuple((row, tuple(t.id for t in scenario.tasks if t.required_count > 0
+        and t.role_id == row['roleName'] and any(flight_nos.get(f) == row['flightNo'].upper() for f in task_flight_ids(t))))
+        for row in preferences if row['enabled'])
 
 
 def validate_weekly_flights(value):

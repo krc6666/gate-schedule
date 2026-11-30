@@ -1,6 +1,7 @@
 export type Person = { id: string; name: string; eligibleRoleNames: string[]; active: boolean; teamLeader?: boolean; status?: string; remark?: string };
 export type DutyRow = { date: string; dutyMemberId: string | null; standbyMemberIds: (string | null)[]; standbyDate: string; adjusted: boolean; issues: string[] };
-export type DutyRoster = { enabled: boolean; anchorDate: string; dutyMemberIds: string[]; standbyMemberIds: string[]; overrides: Pick<DutyRow, "date" | "dutyMemberId" | "standbyMemberIds">[] };
+export type DutyEveningPreference = { flightNo: string; roleName: string; enabled: boolean };
+export type DutyRoster = { enabled: boolean; anchorDate: string; dutyMemberIds: string[]; standbyMemberIds: string[]; overrides: Pick<DutyRow, "date" | "dutyMemberId" | "standbyMemberIds">[]; eveningPreferences?: DutyEveningPreference[] };
 export type DutyStatistics = { revision: number; month: string; rows: DutyRow[]; dutyDifference: number; standbyDifference: number; people: { memberId: string; memberName: string; dutyQualified: boolean; standbyQualified: boolean; available: boolean; dutyCount: number; standbyCount: number; dutyDates: string[]; standbyDates: string[] }[] };
 export type TeamLeaderSettings = { lastUsed: boolean; exemptFlightCount: boolean };
 export type Flight = { id: string; flightNo: string; windowStart: string; windowEnd: string; rawHeader?: string; arrivalTime?: string | null; departureTime?: string | null };

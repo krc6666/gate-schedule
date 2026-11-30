@@ -36,7 +36,7 @@ jobs:
       - run: python -m pip install -e '.[test]'
       - run: mkdir -p .tmp
       - run: npm ci --prefix web
-      - run: python -m unittest tests.test_browser_runtime tests.test_cloud_documents tests.test_configuration_scope tests.test_configuration_linkage tests.test_regular_preparation tests.test_work_relations tests.test_flight_timings -v
+      - run: python -m unittest tests.test_browser_runtime tests.test_cloud_documents tests.test_configuration_scope tests.test_configuration_linkage tests.test_regular_preparation tests.test_work_relations tests.test_flight_timings tests.test_duty_evening -v
       - run: node --test web/tests/day-preparation.test.mjs web/tests/preparation.test.mjs web/tests/work-relations-assertions.test.mjs
       # Headless Chrome still needs a working session bus on Linux runners.
       - run: dbus-run-session -- node --test web/tests/cloud-*.test.mjs web/tests/cloud.browser.test.mjs
@@ -48,6 +48,13 @@ jobs:
       - run: dbus-run-session -- node --test web/tests/cloud.browser.test.mjs
         env:
           GATE_TEST_FLIGHT_TIMING_ONLY: '1'
+          GATE_TEST_PYTHON: python
+          GATE_TEST_BROWSER: /usr/bin/google-chrome
+          TEMP: ${{ github.workspace }}/.tmp
+          TMP: ${{ github.workspace }}/.tmp
+      - run: dbus-run-session -- node --test web/tests/cloud.browser.test.mjs
+        env:
+          GATE_TEST_DUTY_EVENING_ONLY: '1'
           GATE_TEST_PYTHON: python
           GATE_TEST_BROWSER: /usr/bin/google-chrome
           TEMP: ${{ github.workspace }}/.tmp
