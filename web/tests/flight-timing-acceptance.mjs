@@ -37,7 +37,7 @@ export async function flightTimingAcceptance({state,command,evaluate,reload,call
   await mutate(()=>click('#save-role-timings'));
   s=await state('A');
   assert.deepEqual(s.configuration.roleConfigs.find(r=>r.roleName===roles[0]).flightTimings,{CX937:rule(70)});
-  assert.equal(s.plans[pid].day.roleConfigs[0].flightTimings,undefined,'未载入基础时已有日计划保持');
+  assert.deepEqual(s.plans[pid].day.roleConfigs.find(r=>r.roleName===roles[0]).flightTimings,{CX937:rule(70)},'当前班表按模板同步岗位时间特例');
   await value('#flight-timing-number','CX937');await value('#flight-timing-role',roles[0]);await click('#add-flight-timing');
   assert.match(await evaluate("document.querySelector('#flight-timing-feedback').textContent"),/已有特例/);
   assert.equal(await evaluate(`document.querySelectorAll('${row}').length`),1);

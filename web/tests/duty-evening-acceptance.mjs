@@ -71,6 +71,10 @@ export async function dutyEveningAcceptance({state,command,evaluate,reload,call}
   const secondDuty=s.people.find(p=>p.name==='乙').id;
   await command('A','save-person',{...s.people.find(p=>p.id===secondDuty),dutyQualified:true});
   await command('A','update-duty-roster',{date:'2064-08-24',slot:'duty',memberId:secondDuty});
+  // This case changes the sole duty identity; slot two is tested separately below.
+  await command('A','update-duty-roster',{date:'2064-08-24',slot:'duty-1',memberId:null});
+  const changedDuty=await evaluate("fetch('/api/groups/A/duty-statistics?month=2064-08').then(r=>r.json())");
+  assert.deepEqual(changedDuty.rows.find(r=>r.date==='2064-08-24').dutyMemberIds,[secondDuty,null]);
   s=await command('A','solve',{},pid);check(s,'F1',roles[1],secondDuty);
   await command('A','reset-duty-roster',{date:'2064-08-24'});
   // Reset the pool as well so the original duty identity is deterministic.
