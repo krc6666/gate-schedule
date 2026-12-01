@@ -399,7 +399,16 @@ print(json.dumps(configuration([preference(targets=['登机核验']),preference(
   await solveHandoff('登机核验');
   const handoffPreservedA=await state('A');
   for(const key of ['people','configuration','handoffPreferences','balanceSettings','dutyRoster','relaxedShiftSettings'])assert.deepEqual(handoffPreservedA[key],handoffA[key],'B偏好迁移保留A组'+key);
-  for(const [id,plan] of Object.entries(handoffA.plans))assert.deepEqual(handoffPreservedA.plans[id],plan,'A原计划和归档保持');
+  for(const [id,plan] of Object.entries(handoffA.plans)){
+    const after=handoffPreservedA.plans[id];
+    for(const key of ['draft','adopted','cellDrafts','cellNotes'])assert.deepEqual(after[key],plan[key],'A原人员安排、手填与归档保持');
+    for(const key of ['serviceDate','flights','cells','roleConfigs'])assert.deepEqual(after.day[key],plan.day[key],'A原航班岗位保持');
+    for(const name of plan.day.roster)assert.ok(after.day.roster.includes(name),'原当天人员不丢失');
+    for(const name of after.day.roster.filter(name=>!plan.day.roster.includes(name))){
+      assert.ok(handoffA.people.some(person=>person.name===name),'模板同步只可补入本组已有人员');
+      assert.equal(after.day.memberAvailability.find(person=>person.memberName===name)?.participating,false,'补入人员不自动出勤');
+    }
+  }
   const coverageFixture=JSON.parse(execFileSync(python,['-c',"import json;from tests.test_early_flight_coverage import coverage_configuration;print(json.dumps(coverage_configuration()))"],{cwd:repo,encoding:'utf8'}));
   let coverageState=await command('B','import-complete-configuration',coverageFixture);
   for(const role of coverageState.configuration.roleConfigs)if(!coverageFixture.day.roleNames.includes(role.roleName))await command('B','save-role',{...role,requiredCount:0});
@@ -415,7 +424,9 @@ print(json.dumps(configuration([preference(targets=['登机核验']),preference(
   assert.equal(coverageTasks.filter(t=>t.exclusiveSameFlight).length,2);
   assert.deepEqual(coverageTasks.filter(t=>t.roleId==='普通岗').map(t=>t.flightId),['A']);
   const shortageDay=structuredClone(coveragePlan.day);shortageDay.roleConfigs.find(r=>r.roleName==='登机主验').requiredCount=2;
+  for(const cell of shortageDay.cells)if(cell.roleName==='登机主验')cell.requiredCountOverride=2;
   await command('B','save-input',{day:shortageDay},coveragePlan.id);
+  assert.ok((await state('B')).plans[coveragePlan.id].day.cells.filter(c=>c.roleName==='登机主验').every(c=>c.requiredCountOverride===2),'缺人场景明确覆盖本航班人数');
   coveragePlan=await solveCoverage();assert.equal(coveragePlan.draft.length,3);assert.match(coveragePlan.message,/专岗未配齐/);assert.equal(coveragePlan.valid,false);
   await command('B','adopt',{},coveragePlan.id);
   await reload();await value('#active-group','B');await click('[data-view="schedule"]');

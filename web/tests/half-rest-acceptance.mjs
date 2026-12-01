@@ -55,7 +55,9 @@ print(json.dumps(c))`],{cwd:repo,encoding:'utf8'}));
   // two real assignments and leave two places empty, rather than reject.
   const shortDay=structuredClone(plan.day);
   shortDay.roleConfigs.find(r=>r.roleName==='接机1').requiredCount=2;
+  for(const cell of shortDay.cells)if(cell.roleName==='接机1')cell.requiredCountOverride=2;
   current=await command('B','save-input',{day:shortDay},pid);
+  assert.ok(current.plans[pid].day.cells.filter(c=>c.roleName==='接机1').every(c=>c.requiredCountOverride===2),'半休缺岗场景明确各航班人数');
   const shortRun=await evaluate(`fetch('/api/groups/B/workspace/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(${JSON.stringify({expectedRevision:current.revision,action:'solve',planId:pid})})}).then(r=>r.json())`);
   const shortDone=await until(async()=>{const result=await evaluate(`fetch('/api/groups/B/workspace/runs/${shortRun.id}').then(r=>r.json())`);return result.status!=='running'?result:false},'半休缺岗仍生成草稿');
   assert.equal(shortDone.status,'completed',JSON.stringify(shortDone));
