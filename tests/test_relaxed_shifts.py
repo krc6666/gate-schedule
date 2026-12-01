@@ -212,7 +212,7 @@ class RelaxedShiftTests(unittest.TestCase):
 
     def fact(self, scenario, settings=None, duty=None, assignments=None):
         return relaxed_shift_facts(scenario, assignments or (Assignment('t', 'a'),),
-            settings or default_relaxed_shift_settings(), duty)
+            settings or default_relaxed_shift_settings(), (duty,) if duty else ())
 
     def test_strict_cutoff_afternoon_edges_and_no_tasks(self):
         self.assertEqual(1, len(self.fact(self.scenario())))
@@ -338,7 +338,7 @@ class RelaxedShiftTests(unittest.TestCase):
         self.command(wb, 'adopt', pid=pid)
         state = wb.backup()['state']
         formal = state['plans'][pid]['adopted']
-        self.assertEqual(ids['甲'], formal['dutyMemberId'])
+        self.assertEqual([ids['甲'], None], formal['dutyMemberIds'])
         state['dutyRoster']['overrides'] = []
         report = relaxed_shift_statistics(state, '2026-08')
         rows = {r['memberName']: r for r in report['rows']}
@@ -346,6 +346,7 @@ class RelaxedShiftTests(unittest.TestCase):
         self.assertEqual(1, rows['甲']['afternoonRestCount'])
         self.assertEqual(1, rows['乙']['earlyDepartureCount'])
         older = deepcopy(state['plans'][pid]); older['adopted']['savedRevision'] = 0
+        older['adopted'].pop('dutyMemberIds')
         older['adopted']['dutyMemberId'] = ids['乙']
         state['plans']['older'] = older
         self.assertEqual(report['rows'], relaxed_shift_statistics(state, '2026-08')['rows'])

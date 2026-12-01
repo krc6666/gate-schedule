@@ -261,11 +261,11 @@ def _attach_scoped_workspace(app, database_path, groups, group_id, recovery_erro
             raise HTTPException(503, "恢复写入失败，当前数据不变") from error
 
     @app.get("/workspace/export/{plan_id}")
-    def export(plan_id: str):
+    def export(plan_id: str, view: str = 'formal'):
         if workspace is None:
             raise HTTPException(503, "当前处于恢复模式")
         try:
-            content = workspace.export(plan_id)
+            content = workspace.export(plan_id, group_id=group_id, view=view)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
         return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="gate-formal.xlsx"'})

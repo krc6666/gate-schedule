@@ -2,14 +2,14 @@
 from .domain import member_available, relaxed_shift_facts, relaxed_shift_task_groups, validate_relaxed_shift_settings
 
 
-def relaxed_shift_costs(model, scenario, variables, settings, counts, duty_member_id, baseline):
+def relaxed_shift_costs(model, scenario, variables, settings, counts, duty_member_ids, baseline):
     if settings is None:
         return ()
     settings = validate_relaxed_shift_settings(settings)
     if not isinstance(counts, dict) or any(type(v) is not int or not 0 <= v <= 31 for v in counts.values()):
         raise ValueError('月度轻松班次历史次数须为0至31的整数')
     tasks, blockers = relaxed_shift_task_groups(scenario, settings)
-    baseline_facts = relaxed_shift_facts(scenario, baseline, settings, duty_member_id)
+    baseline_facts = relaxed_shift_facts(scenario, baseline, settings, duty_member_ids)
     excesses, distribution = [], []
     distribution_bound = 0
     for kind in ('earlyDeparture', 'afternoonRest'):
@@ -19,7 +19,7 @@ def relaxed_shift_costs(model, scenario, variables, settings, counts, duty_membe
         for member in scenario.members:
             if member.team_leader or member.status != '正常' or not member_available(member):
                 continue
-            if kind == 'earlyDeparture' and member.id == duty_member_id:
+            if kind == 'earlyDeparture' and member.id in duty_member_ids:
                 continue
             choices = [(t, variables[member.id, t.id]) for t in tasks if (member.id, t.id) in variables]
             if not choices:

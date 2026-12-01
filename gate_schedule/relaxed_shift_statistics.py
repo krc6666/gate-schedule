@@ -1,5 +1,5 @@
 """Monthly relaxed-shift ledger. Daily classification belongs to domain."""
-from .domain import Assignment, relaxed_shift_facts
+from .domain import Assignment, relaxed_shift_facts, duty_members
 from .io import scenario_from_dict
 from .priority_statistics import formal_history, statistics_history, _statistics_month
 from .duty_roster import duty_statistics
@@ -18,9 +18,12 @@ def relaxed_shift_statistics(state, month=None, *, current=None, service_date=No
             continue
         scenario = scenario_from_dict(record['scenario'])
         day = scenario.service_date
-        if day[:7] not in duty_by_month:
-            duty_by_month[day[:7]] = {r['date']: r['dutyMemberId'] for r in duty_statistics(state, day[:7])['rows']}
-        duty = record.get('dutyMemberId', duty_by_month[day[:7]].get(day))
+        if 'dutyMemberIds' in record or 'dutyMemberId' in record:
+            duty = duty_members(record)
+        else:
+            if day[:7] not in duty_by_month:
+                duty_by_month[day[:7]] = {r['date']: duty_members(r) for r in duty_statistics(state, day[:7])['rows']}
+            duty = duty_by_month[day[:7]].get(day, ())
         facts = relaxed_shift_facts(scenario, tuple(Assignment(a['taskId'], a['memberId'])
                                     for a in record['assignments']), state['relaxedShiftSettings'], duty)
         daily[day] = facts

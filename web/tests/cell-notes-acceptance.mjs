@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {readFile,writeFile} from 'node:fs/promises';
+import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const repo=fileURLToPath(new URL('../../',import.meta.url));
@@ -36,12 +36,8 @@ export async function cellNotesAcceptance({state,command,evaluate,reload,call,di
     await writeFile(join(repo,'.tmp',`cell-notes-${width}.png`),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
   }
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
-  await evaluate(`document.querySelector('#share-html').click()`);
-  const html=await until(async()=>{try{return await readFile(join(directory,'登机口班表-2026-08-02.html'),'utf8')}catch{return false}},'HTML下载');
-  assert.match(html,/黄加班/);assert.match(html,/外援&lt;文字&gt;/);
-  await evaluate(`window.__noteImage=[];const f=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){window.__noteImage.push(String(text));return f.call(this,text,...args)};document.querySelector('#share-png').click()`);
-  await until(async()=>{try{return (await readFile(join(directory,'登机口班表-2026-08-02.png'))).subarray(1,4).toString()==='PNG'}catch{return false}},'PNG下载');
-  assert.match(await evaluate('window.__noteImage.join("")'),/黄加班/);
+  assert.equal(await evaluate("document.querySelectorAll('#share-html,#share-png').length"),0);
+  await command('A','adopt',{},pid);
   await reload();
   p=(await state('A')).plans[pid];assert.deepEqual(p.cellNotes.c0,['黄加班','外援<文字>']);
   assert.deepEqual(p.adopted.cellNotes.c0,p.cellNotes.c0);
@@ -59,5 +55,5 @@ export async function cellNotesAcceptance({state,command,evaluate,reload,call,di
   const resultRun=await until(async()=>{const r=await evaluate(`fetch('/api/groups/A/workspace/runs/${run.id}').then(r=>r.json())`);return r.status!=='running'?r:false},'带手填文字同日实际计算');
   assert.equal(resultRun.status,'completed',JSON.stringify(resultRun));
   assert.deepEqual((await state('A')).plans[pid].cellNotes.c0,['=2+2']);
-  console.log('手填文字：保存、重开、HTML/PNG/Excel、零统计与真实缺岗检查通过');
+  console.log('手填文字：保存、重开、Excel、零统计与真实缺岗检查通过');
 }

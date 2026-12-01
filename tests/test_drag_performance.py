@@ -16,35 +16,8 @@ from gate_schedule.workspace_document import validate_document, WorkspaceError
 
 def drag_documents(days=3):
     """A complete isolated history used by route and real-browser timing tests."""
-    # Public regression data is generated, never copied from a local day sheet.
-    from tests.test_balance_workflow import small_configuration
-    store = BrowserStore()
-    groups = GroupWorkspaces(Path('/unused'), store=store)
-    groups.initialize()
-    wb = groups.workbench('A')
-    config = small_configuration(None)
-    day = config['day']
-    roles = ['接机1', *(f'合成岗位{i}' for i in range(1, 9))]
-    people = [f'合成人员{i:02}' for i in range(15)]
-    day['roleNames'] = roles
-    day['roleConfigs'] = [{'roleName': role, 'requiredCount': 1, 'workMode': 'continuous'} for role in roles]
-    day['roster'] = people
-    day['memberConfigs'] = [{'memberName': name, 'eligibleRoleNames': roles} for name in people]
-    day['memberAvailability'] = [{'memberName': name, 'participating': True} for name in people]
-    day['flights'] = [{'id': f'f{i}', 'flightNo': f'TEST{i}', 'windowStart': '10:00', 'windowEnd': '11:00'} for i in range(7)]
-    day['cells'] = [{**deepcopy(day['cells'][0]), 'id': f'c{i}-{j}', 'flightId': flight['id'],
-                     'flightNo': flight['flightNo'], 'roleName': role,
-                     'requiredCountOverride': 0 if i == 6 and j > 6 else 1}
-                    for i, flight in enumerate(day['flights']) for j, role in enumerate(roles)]
-    state = wb.execute(0, 'import-complete-configuration', config)
-    pid = state['selectedPlanId']
-    plan = state['plans'][pid]
-    assignments = [{'taskId': task['id'], 'memberId': plan['memberIds'][people[i % len(people)]]}
-                   for i, task in enumerate(plan['schedule']['tasks'])]
-    state = wb.execute(state['revision'], 'assign', {'assignments': assignments}, pid)
-    backup = wb.backup()
+    backup = json.loads(Path('templates/登机口完整试用配置-20260802.json').read_text(encoding='utf-8'))
     original = next(iter(backup['state']['plans'].values()))
-    original.pop('undoEdit', None)
     backup['state']['plans'] = {}
     for index in range(days):
         plan = deepcopy(original)
@@ -55,7 +28,10 @@ def drag_documents(days=3):
             plan['adopted']['scenario']['serviceDate'] = plan['day']['serviceDate']
         backup['state']['plans'][plan['id']] = plan
     backup['state']['selectedPlanId'] = plan['id']
-    groups.restore('A', state['revision'], backup)
+    store = BrowserStore()
+    groups = GroupWorkspaces(Path('/unused'), store=store)
+    groups.initialize()
+    groups.restore('A', 0, backup)
     return store.documents
 
 
@@ -138,11 +114,11 @@ class DragPerformanceTests(unittest.TestCase):
         workspace.execute(state['revision'], 'adopt', {}, pid)
         state = workspace.backup()['state']
         adopted = state['plans'][pid]['adopted']
-        adopted['dutyMemberId'] = state['people'][0]['id']
+        adopted['dutyMemberIds'] = [state['people'][0]['id'], None]
         validate_document(state)
         changed = deepcopy(state)
         changed['people'].pop(0)
-        with self.assertRaisesRegex(WorkspaceError, '正式结果值班身份无效'):
+        with self.assertRaisesRegex(WorkspaceError, '正式结果两名值班身份无效'):
             validate_document(changed)
 
     def test_warm_browser_request_still_rejects_damaged_other_group(self):

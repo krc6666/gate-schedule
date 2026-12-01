@@ -4,7 +4,7 @@ from .domain import ExternalSupportRequirement, Flight, Member, Rotation, Scenar
 
 
 from .domain import default_half_rest_settings, validate_half_rest_settings, validate_priority_flight_roles, validate_coverage_priorities, validate_coverage_role_order, validate_work_flight_nos
-from .domain import validate_support_settings, dedicated_support_threshold
+from .domain import validate_support_settings, dedicated_support_threshold, validate_daily_role_limits
 
 
 def scenario_from_dict(data: dict) -> Scenario:
@@ -66,6 +66,7 @@ def scenario_from_dict(data: dict) -> Scenario:
         support_settings=validate_support_settings(data.get('supportSettings')),
         dedicated_support_threshold=dedicated_support_threshold(data['dedicatedSupportThreshold']) if 'dedicatedSupportThreshold' in data else None,
         dedicated_support_retention=data.get('dedicatedSupportRetention', False),
+        daily_role_limits=tuple(validate_daily_role_limits(data['dailyRoleLimits'])) if 'dailyRoleLimits' in data else None,
         minimum_transition_minutes=data.get("minimumTransitionMinutes", 0),
         release_policy=policy, phase_handoffs=tuple(tuple(pair) for pair in data.get("phaseHandoffs", ())),
         work_rules=data.get('workRules'), task_handoffs=tuple(data.get('taskHandoffs', ())),
@@ -126,6 +127,7 @@ def scenario_to_dict(scenario: Scenario) -> dict:
         **({'strictTaskIntervals': True} if scenario.strict_task_intervals else {}),
         **({'supportSettings': scenario.support_settings} if scenario.support_settings is not None else {}),
         **({'dedicatedSupportThreshold': scenario.dedicated_support_threshold} if scenario.dedicated_support_threshold is not None else {}),
+        **({'dailyRoleLimits': list(scenario.daily_role_limits)} if scenario.daily_role_limits is not None else {}),
         **({'dedicatedSupportRetention': True} if scenario.dedicated_support_retention else {}),
         **({'workRules': scenario.work_rules} if scenario.work_rules is not None else {}),
         **({'taskHandoffs': list(scenario.task_handoffs)} if scenario.task_handoffs else {}),

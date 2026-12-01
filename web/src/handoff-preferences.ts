@@ -6,6 +6,10 @@ const cardId=(row:HandoffPreference)=>ruleCardId('flow-card',row.flightNo,row.ar
 
 const flightScopeOptions = flowFlightScopes;
 const targetRank=(order:number)=>order===0?'首选':`备选${order}`;
+const sourceFlightScope=(input:string)=>{
+  const value=input.replace(/\s+/g,'').toUpperCase();
+  return /^(?:[A-Z][A-Z0-9]|[0-9][A-Z]|[A-Z]{3})$/.test(value)?`${value}*`:value;
+};
 
 export function handoffPreferences(state: State, draft = false): string {
   const roles = flowRoles(state);
@@ -43,7 +47,7 @@ export function handoffPreferences(state: State, draft = false): string {
     <summary>${first?`<span class="rule-scope-badge">${row.flightNo==='*'?'通用':html(row.flightNo)+' 特例'}</span>`:''}<strong>${first?html(row.arrivalRole):heading}</strong>${!row.enabled&&row.boardingRoles.length?'<span class="rule-status">已停用</span>':''}<span data-rule-path>${first?pathSummary(linear?indices:[index]):pathSummary([index])}</span>${first?'':'<span class="flow-expand-hint">展开修改</span>'}<span class="chevron" aria-hidden="true">⌄</span></summary><div class="rule-card-body">
     ${first?`<div class="flow-route-actions"><button type="button" class="btn btn-sm btn-outline-primary" data-flow-prepend ${!row.enabled||!availableFirst(indices)?'disabled':''}>＋ 在“${html(row.arrivalRole)}”之前加岗位</button></div><h5 class="flow-step-heading" data-flow-step-heading>${heading}</h5>`:''}
     ${flowRoleNotice(roles,[row.arrivalRole,...row.boardingRoles])}
-    ${row.flightNo==='*'?'':`<label class="flow-scope-field">来源航班<input data-flow-scope list="flow-flight-options" value="${html(row.flightNo)}" placeholder="CX937 或 CX*" /></label>`}
+    ${row.flightNo==='*'?'':`<label class="flow-scope-field">来源航班<input data-flow-scope list="flow-flight-options" value="${html(row.flightNo)}" placeholder="CX（航司全部航班）或 CX937" /><small>输入 CX 适用于 CX937、CX931 等全部 CX 航班；完整航班号仅适用该航班。</small></label>`}
     <div class="flow-editor-row"><label class="flow-origin">${first?'来源岗位':'接续岗位'}<select data-flow-source aria-label="${first?'来源岗位':'接续岗位'}">${options(roles,row.arrivalRole)}</select></label><span class="flow-arrow" aria-hidden="true">→</span>
     <div class="flow-target-list"><ol class="flow-targets">${row.boardingRoles.map((target,order)=>{
       const next=handoffContinuation(state.handoffPreferences,index,order);
@@ -61,7 +65,7 @@ export function handoffPreferences(state: State, draft = false): string {
   return `<section class="flow-settings"><div class="flow-guide"><strong>非专岗默认可流动，这里只设置优先去向</strong><p>不用为三个重叠航班另建规则，也不用填完所有路线。专岗、资质、分人及禁止照常检查。</p><div class="flow-guide-examples"><div><strong>多个目标：先选谁</strong><p>A 的目标填 B、C：首选 B，备选 C，不表示 B 做完必须再做 C。</p></div><div><strong>连续接岗：接完再去哪</strong><p>A → B → C：第1次接岗设 A 接 B，再点 B 旁的“设置第2次接岗”设 B 接 C。可继续往后加。</p></div></div></div><div class="button-row rule-add-actions flow-add-actions"><button type="button" id="add-flow-rule" class="btn btn-outline-primary">＋ 新增接续兼职</button></div><p class="section-note">来源岗位 → 首选 / 备选 → 目标航班。次数按当前路线中的接岗顺序显示；增加备选只改变本段的候选去向。${draft?'修改后点击上方“保存配置”，再重新排班':'修改即保存，重新排班生效'}。</p>
     <datalist id="flow-flight-options">${flights.map(f=>`<option value="${html(f)}"></option>`).join('')}</datalist>
     ${ruleScopeSections(routes,'flow',route=>card(route))}
-    <section class="flow-exception-create" aria-label="集中添加航班特例"><h4>添加航班特例</h4><p class="section-note">没有特例的航班沿用通用设置。选择来源岗位和航班，沿用该岗位的通用设置后再调整。</p><div class="flow-exception-fields"><label>来源岗位<select data-flow-exception-source aria-label="特例来源岗位"><option value="" selected>选择来源岗位</option>${options(roles,'')}</select></label><label>航班号或系列<input data-flow-exception-flight list="flow-flight-options" aria-label="特例航班号或系列" placeholder="如 CX937 或 CX*" /></label><button type="button" id="add-flow-exception" class="btn btn-outline-secondary" ${roles.length?'':'disabled'}>＋ 添加航班特例</button></div><p class="section-note" data-flow-exception-feedback role="status"></p></section>
+    <section class="flow-exception-create" aria-label="集中添加航班特例"><h4>添加航班特例</h4><p class="section-note">没有特例的航班沿用通用设置。选择来源岗位和航班，沿用该岗位的通用设置后再调整。输入航司代码 CX 适用于全部 CX 航班，也可输入完整航班号或 CX* 系列。</p><div class="flow-exception-fields"><label>来源岗位<select data-flow-exception-source aria-label="特例来源岗位"><option value="" selected>选择来源岗位</option>${options(roles,'')}</select></label><label>航班号或航司代码<input data-flow-exception-flight list="flow-flight-options" aria-label="特例航班号或系列" placeholder="如 CX 或 CX937" /></label><button type="button" id="add-flow-exception" class="btn btn-outline-secondary" ${roles.length?'':'disabled'}>＋ 添加航班特例</button></div><p class="section-note" data-flow-exception-feedback role="status"></p></section>
     ${legacyPreferences(state)}
     <details id="flow-help" class="flow-help"><summary>接续与继承说明</summary>
     <p class="section-note">路线顶部的“在某岗位之前加岗位”会把新岗位放到最前面，原来的来源和后续在同一条里顺排，原后续自动沿用，接岗次数随之顺延。已有后续是共享设置，修改会应用到所有引用它的路线；次数按当前查看的路线标注，不代表必须全部接完。设置第N次接岗只打开已有来源或建立空来源，不自动选择下一岗，也不会恢复已停用的设置。跨航班的后续使用通用设置，不把来源航班特例套到其他航班。</p>
@@ -113,7 +117,7 @@ export function bindHandoffPreferences(root: HTMLElement, state: State, save: (a
     if(!roles.includes(source)){reject('请先选择需要添加特例的来源岗位。');return;}
     const shared=current.find(r=>r.flightNo==='*'&&r.arrivalRole===source&&r.mode!=='chain');
     if([source,...(shared?.boardingRoles??[])].some(role=>!roles.includes(role)))return;
-    if(!flight||flight==='*'||flight==='通用'||(flight.includes('*')&&!/^[A-Z0-9]+\*$/.test(flight))){reject('请填写具体航班号或以 * 结尾的系列，如 CX937 或 CX*。');return;}
+    if(!flight||flight==='*'||flight==='通用'||(flight.includes('*')&&!/^[A-Z0-9]+\*$/.test(flight))){reject('请填写航司代码、完整航班号或系列，如 CX、CX937 或 CX*。');return;}
     if(!unique(flight,source)){reject('该航班已有此来源岗位的特例，请展开航班特例修改。');return;}
     if(feedback)feedback.textContent='';
     const next=shared?{...structuredClone(shared),flightNo:flight}:{flightNo:flight,arrivalRole:source,boardingRoles:[],enabled:false,ordered:true};
@@ -127,9 +131,9 @@ export function bindHandoffPreferences(root: HTMLElement, state: State, save: (a
     const scope = container.querySelector<HTMLInputElement>("[data-flow-scope]");
     if(scope){scope.oninput = () => scope.setCustomValidity("");
     scope.onchange = () => {
-      const flight = scope.value.trim().toUpperCase();
+      const flight = sourceFlightScope(scope.value);
       if (!flight || flight==='*'||flight==='通用'||(flight.includes("*") && !/^[A-Z0-9]+\*$/.test(flight)) || !unique(flight, current[index].arrivalRole, index,current[index].mode==='chain'?current[index].id:undefined)) {
-        scope.setCustomValidity("填写具体航班或CX*；同航班同来源只能有一条特例"); scope.reportValidity(); return;
+        scope.setCustomValidity("填写航司代码CX、完整航班号或CX*；同一范围同来源只能有一条特例"); scope.reportValidity(); return;
       }
       scope.setCustomValidity(""); modify(index, row => { row.flightNo = flight; });
     };}
@@ -235,7 +239,7 @@ export function bindHandoffPreferences(root: HTMLElement, state: State, save: (a
   const addSpecial=root.querySelector<HTMLButtonElement>('#add-flow-exception');
   if(addSpecial){addSpecial.disabled=!roles.length;addSpecial.addEventListener('click',()=>{
     const source=root.querySelector<HTMLSelectElement>('[data-flow-exception-source]')?.value??'';
-    const flight=root.querySelector<HTMLInputElement>('[data-flow-exception-flight]')?.value.trim().toUpperCase()??'';
+    const flight=sourceFlightScope(root.querySelector<HTMLInputElement>('[data-flow-exception-flight]')?.value??'');
     addException(source,flight);
   });}
 }

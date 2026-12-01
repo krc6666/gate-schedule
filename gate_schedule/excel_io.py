@@ -131,7 +131,7 @@ def export_qualifications(data, evidence=(), *, blank=False, source_details=""):
         ["历史建议", "历史做过仅作为建议，不代表资质认证；没出现过不代表不会做。先核对姓名和岗位，再导入。"],
         ["导入位置", "配置 → 导入资质表 → 核对预览 → 确认补充资质。不是航班日表，也不是完整数据恢复。"],
         ["合并方式", "按完全相同姓名匹配。新姓名新增人员，已有人员补充勾选资质；不删除已有资格、不启用已停用人员。删除资质请用岗位行勾选弹窗。"],
-        ["已有计划", "不修改当天计划、出勤、人数、时段、草稿或正式结果。新计划沿用；已有计划要用新资质，请明确载入最新人员。"],
+        ["已有计划", "不修改当天计划、出勤、人数、时段、当前班表或正式结果。新计划沿用；已有计划要用新资质，请明确载入最新人员。"],
         ["排班资料", "此表只提供人员和资质，不推断岗位人数、出勤或实际时段；自动排班前仍需补齐当天资料。"],
         ["数据依据", source_details or "由配置页导出，可在本文件修改后再次导入。"],
     ]:
@@ -1013,7 +1013,15 @@ def export_imported_schedule(day: ImportedDay, scenario: Scenario, assignments: 
     return result.getvalue()
 
 
-def export_formal_schedule(scenario: Scenario, assignments: tuple[Assignment, ...], *, retained_issues=None) -> bytes:
+def _roster_names(segments, tasks, *, role):
+    values = []
+    for segment in segments:
+        names = ' / '.join([*segment['members'], *['待安排'] * max(0, tasks[segment['task_id']].required_count-len(segment['members']))])
+        values.append((f"{segment['timing_label']} " if len(segments)>1 and role != '大件行李拦截' else '') + names)
+    return (' / ' if role == '大件行李拦截' else '\n').join(values)
+
+
+def export_formal_schedule(scenario: Scenario, assignments: tuple[Assignment, ...], *, retained_issues=None, group_label='', duty_summary=None) -> bytes:
     """Formal first sheet and detail consume the same adopted task projection."""
     from .projections import task_matrix, member_paths
     from .validator import validate_schedule
@@ -1029,8 +1037,9 @@ def export_formal_schedule(scenario: Scenario, assignments: tuple[Assignment, ..
     if any("支援" in cells for cells in matrix.values()):
         columns.append("支援")
     sheet.append(["岗位", *columns])
+    tasks = {t.id:t for t in scenario.tasks}
     for role, cells in matrix.items():
-        sheet.append([role, *("\n".join(f"{segment['timing_label']} {' / '.join(segment['members'])}" for segment in cells.get(column, [])) for column in columns)])
+        sheet.append([role, *(_roster_names(cells.get(column, []), tasks, role=role) for column in columns)])
     detail = workbook.create_sheet("正式任务明细")
     detail.append(["任务", "航班", "岗位", "开始", "结束", "人数", "安排人员", "固定人员"])
     members = {m.id: m.name for m in scenario.members}
@@ -1059,12 +1068,14 @@ def export_formal_schedule(scenario: Scenario, assignments: tuple[Assignment, ..
                 cell.alignment = Alignment(vertical="top", wrap_text=True)
         for column in target.columns:
             target.column_dimensions[column[0].column_letter].width = 27
+    from .schedule_excel import format_roster
+    format_roster(workbook, sheet, flights_by_start(scenario.flights), len(matrix), group_label=group_label, duty_summary=duty_summary)
     stream = BytesIO()
     workbook.save(stream)
     return stream.getvalue()
 
 
-def export_archived_schedule(raw_day, scenario, assignments, issues, pending, notes=None):
+def export_archived_schedule(raw_day, scenario, assignments, issues, pending, notes=None, *, group_label='', duty_summary=None, current=False):
     """Export a reviewed archive, retaining its original gaps and diagnostic facts."""
     from .projections import task_matrix
     from .domain import task_flight_ids, current_schedule_issues
@@ -1076,12 +1087,12 @@ def export_archived_schedule(raw_day, scenario, assignments, issues, pending, no
     else:
         book = load_workbook(BytesIO(export_imported_day(day)))
     sheet = book.worksheets[0]
-    sheet.title = '正式保障班表'
+    sheet.title = '当前保障班表' if current else '正式保障班表'
     # An input-only workbook may have merged its old title row.
     for merged in list(sheet.merged_cells.ranges):
         sheet.unmerge_cells(str(merged))
     sheet.delete_rows(1, sheet.max_row)
-    sheet.append([f'登机口保障 {day.service_date} · ' + (f'带问题归档 · {len(issues)}项待处理' if issues else '已采用结果')])
+    sheet.append([f'登机口保障 {day.service_date} · ' + ((f'当前班表 · {len(issues)}项待处理' if issues else '当前班表') if current else (f'带问题归档 · {len(issues)}项待处理' if issues else '已采用结果'))])
     flights = flights_by_start(day.flights)
     columns = [f.flight_no for f in flights]
     matrix = task_matrix(scenario, assignments) if scenario else {}
@@ -1100,7 +1111,7 @@ def export_archived_schedule(raw_day, scenario, assignments, issues, pending, no
             if cell and cell.id in pending:
                 text = pending[cell.id] + '（待完善）'
             elif segments:
-                text = '\n'.join(f"{s['timing_label']} {' / '.join([*s['members'], *['待安排'] * max(0,tasks[s['task_id']].required_count-len(s['members']))])}" for s in segments)
+                text = _roster_names(segments, tasks, role=role)
             else:
                 text = (cell.raw_value + '（待配置）' if cell and cell.raw_value else '待配置') if cell and imported_required_count(day,cell) != 0 else ''
             if cell and notes.get(cell.id):
@@ -1121,7 +1132,7 @@ def export_archived_schedule(raw_day, scenario, assignments, issues, pending, no
                 color = 'FFF3CD' if all(i['code']=='coverage_shortfall' or i.get('severity') == 'warning' for i in relevant) and not dedicated_gap else 'FDE2E2'
                 sheet.cell(sheet.max_row,index).fill=PatternFill('solid',fgColor=color)
     problems = book.create_sheet('排班问题')
-    problems.append(['状态', '带问题归档' if issues else '校验通过'])
+    problems.append(['状态', ('当前班表（未归档）' if current else '带问题归档') if issues else ('当前班表（未归档）' if current else '校验通过')])
     problems.append(['问题代码','问题说明','岗位或任务','人员ID','关联任务'])
     for issue in issues:
         problems.append([issue['code'],issue['message'],issue.get('taskId'),issue.get('memberId'),' / '.join(issue.get('relatedTaskIds',[]))])
@@ -1147,6 +1158,8 @@ def export_archived_schedule(raw_day, scenario, assignments, issues, pending, no
                 cell.alignment=Alignment(vertical='top',wrap_text=True)
         for column in target.columns:
             target.column_dimensions[column[0].column_letter].width=36
+    from .schedule_excel import format_roster
+    format_roster(book, sheet, flights, len(roles), group_label=group_label, duty_summary=duty_summary, remarks=[r.raw_text for r in day.remarks])
     result=BytesIO();book.save(result);book.close()
     return result.getvalue()
 
@@ -1200,6 +1213,9 @@ def validate_complete_configuration(data):
     if issues:
         raise ValueError("；".join(i.message for i in issues))
     result = {"day": imported_day_to_dict(day), "rotationEnabled": settings.enabled, "rotationMinutes": settings.interval_minutes, "source": source}
+    if 'dailyRoleLimits' in data:
+        from .domain import validate_daily_role_limits
+        result['dailyRoleLimits'] = validate_daily_role_limits(data['dailyRoleLimits'], day.role_names)
     if 'dedicatedSupportThreshold' in data:
         from .domain import dedicated_support_threshold
         result['dedicatedSupportThreshold'] = dedicated_support_threshold(data['dedicatedSupportThreshold'])
@@ -1264,7 +1280,8 @@ def validate_complete_configuration(data):
     if "dutyRoster" in data:
         if "peopleIds" not in result:
             raise ValueError('轮值设置必须同时保留人员身份表')
-        result['dutyRoster'] = validate_duty_roster(data['dutyRoster'], set(result['peopleIds'].values()))
+        from .domain import normalize_duty_roster
+        result['dutyRoster'] = validate_duty_roster(normalize_duty_roster(data['dutyRoster']), set(result['peopleIds'].values()))
     if "peopleTeamLeaders" in data:
         leaders = data["peopleTeamLeaders"]
         if not isinstance(leaders, dict) or set(leaders) != set(day.roster) or any(type(v) is not bool for v in leaders.values()):
@@ -1335,16 +1352,16 @@ def export_complete_configuration(data, *, history_schedules=None):
         ["项目", "内容"], ["模板版本", _COMPLETE_EXCEL_VERSION], ["排班日期", day.service_date], ["计划标题", day.title], ["资质来源", data["source"]],
         ["日常维护", "同一文件维护人员、岗位资质、岗位性质、工作环节、航班、人数、出勤与衔接；保存xlsx后到配置页导入完整Excel，核对预览并确认，再点重新排班。"],
         ["资质更新", "岗位为行、人员为列。1=有资质，0或空白=取消该资质。以本表列出的人员×岗位范围为准更新基础配置；范围外资料保留。新增姓名新增人员，不自动启用已停用人员。"],
-        ["既有排班", "每次确认新增当天维护方案；文件附带的全部日计划、航班、草稿和正式班表同时补入历史。已有同ID方案保留设备上的版本，不重复导入。"],
+        ["既有排班", "每组每天只有一份当前班表；导入原位更新同日输入，模板改名、保障窗口和岗位需求同步当前班表，原人员重新校验，归档快照保持。旧同日重复记录仅只读保留，不再提供多方案选择。"],
         ["新增人员", "在岗位资质末尾添加姓名列，并在当日出勤添加对应姓名；资质填1或0。"],
         ["新增岗位或航班", "岗位在岗位资质增加一行；人数、工作环节及专人专岗分别在航班模板的模板岗位表维护。新航班岗位的专人专岗默认否；资格、出勤和跨班时间仍独立检查。"],
         ["同航班专岗专人", "模板岗位表按航班号与岗位填同航班专人专岗，是表示不能兼做本航班其他岗位；连续重叠组航班数量不超过专岗支援阈值时须保障到原航班结束，超过时允许合法跨班接续。否按本人工作完成或有人接替后释放。当天差异在当天航班岗位专人专岗表维护，缺行沿用当天旧岗位默认。旧模板缺列按旧岗位开关迁移一次，不能据旧文件还原此前未保存的航班差异。岗位性质的旧开关仅用于兼容旧资料。"],
         ["时段与出勤", "普通岗位可相对航班表头保障开始设置起止偏移分钟；未设时段按完整航班保障窗口占用，不推测提前结束。日常出勤勾选参加，到离岗可作特殊限制。大件继续按专用保障窗口与轮换安排。旧正式历史沿自身快照保留。"],
         ["跨航班衔接", "跨航班同人须满足上一岗位结束加走动预留不晚于下一岗位开始。首选、备选顺序保留，时间不可行则尝试可行备选，无人可接时留缺岗；同航班沿现有工作环节与兼任规则。连续重叠组航班数量超过专岗支援阈值时，解除专岗额外跨班保护，但每架航班至少留一名专岗人员不参与同组其他航班，其余可合法支援（同组内原航班结束后的接续也计入，独立组不计）；未超过仍保障到原航班结束。同航班专岗、支援模式中支援岗的跨班限制、资格、出勤、分人/禁止及固定占用仍检查。"],
         ["固定与原文", "固定人员只有明确填写才锁定。岗位原文只保留旧名单/外援和已确认斜杠含义，不等同于新排班或资质。备注需核对，0910不猜占用。"],
-        ["配置迁移", "导出使用最新长期人数、性质、资质、轮换、走动与航班模板，同时包含当天航班和例外。人员状态、岗位接续偏好、界面偏好均在可见表中；换设备导入此文件即可保留。全部日期的航班、草稿与正式历史随本文件迁移，在历史页查看。"],
+        ["配置迁移", "导出使用最新长期人数、性质、资质、轮换、走动与航班模板，同时包含当天航班和例外。人员状态、岗位接续偏好、界面偏好均在可见表中；换设备导入此文件即可保留。全部日期的航班、当前班表与正式历史随本文件迁移，在历史页查看。"],
         ["排班平衡维护", "排班平衡表维护当天航班数最大差距（空白表示关闭）和重点轮换启用；新版重点在航班重点岗位表逐行填写航班号和岗位，空表清空。重点次数修正按月份、人员ID、航班号和岗位维护增减；可填负整数，有效次数最低为0。旧修正航班号空白时保留待归属，不猜测分配；核对后补填航班号。排班平衡、航班重点岗位、重点次数修正三表与范围版本一起保留。旧文件缺航班范围时保留本机新选择、空库不勾选；旧岗位名单仅兼容保留，不再作为新版重点。姓名只供核对，不授予资质。"],
-        ["人员身份维护", "人员身份表保留稳定人员ID，换设备后重点次数修正仍对应同一个人。已有人员不要手改ID；新增姓名可以不填ID，由系统建立。修正表的人员ID与姓名须和身份表一致。历史附表保留全部草稿、正式班表和累计次数依据；请勿手改历史数据，历史班表应在工作台维护。"],
+        ["人员身份维护", "人员身份表保留稳定人员ID，换设备后重点次数修正仍对应同一个人。已有人员不要手改ID；新增姓名可以不填ID，由系统建立。修正表的人员ID与姓名须和身份表一致。历史附表保留全部当前班表、正式班表和累计次数依据；请勿手改历史数据，历史只读，按日期打开当前班表维护。"],
         ["岗位空缺优先级", "规则页每岗自行勾选优先保岗或缺人时优先留空，两项互斥，不勾正常，初始全部不勾，所有航班共用。维护后本文件的保岗优先级表按岗位填写优先保岗、正常安排或缺人时优先留空，空表恢复正常；与排班平衡的保岗优先级版本及配套表一起保留。旧文件无本项保留本机选择，新设备全正常。先补各航班专岗，再按航班结束从早到晚补非留空岗位，同一结束时间先保优先岗位，再排正常岗位。同一保障时段其他非留空岗位仍缺人时，优先留空岗先空着；即使已安排人员能顺带接续兼职，也不自动填回，不以腾人后能否补上缺口为条件。独立无缺口时段正常安排，最后考虑轮岗等偏好。不突破资格、出勤、固定、专岗、冲突和差距。重新排班生效，原班表保留；与重点轮换统计设置分开。"],
         ["分队长维护", "人员状态表的分队长列填是/否。分队长设置表维护最后使用和不参与航班数比较，默认都是。先补齐岗位，再尽量少用分队长，之后考虑重点轮换/接续。豁免只影响航班数比较，其他人员硬差距不放松，分队长仍须有资质、出勤且无冲突。旧文件无新列/表时保留当前值，新设备默认不标记任何分队长；显式否取消。"],
         ["人员状态与删除", "人员状态表的状态填正常、病假或休假，备注可自由填写。病假/休假及停用人员不参与新排班；恢复正常且启用后可继续参加，仍须选择当天出勤。旧文件缺状态/备注列保留当前值，新设备默认正常/空备注，显式正常或空白备注更新。人员删除请在配置页点击删除并确认；旧班表和历史保留，可编辑名单只列现有人员；历史附表保留已删除人员的身份和旧班表。"],
@@ -1483,15 +1500,20 @@ def export_complete_configuration(data, *, history_schedules=None):
             daily.append(["是" if s["rotationEnabled"] else "否", s["rotationMinutes"], s["transitionMinutes"]])
     if "flightLibrary" in data:
         templates = book.create_sheet("航班模板")
-        templates.append(["航班号", "保障开始", "保障结束", "本航班岗位"])
+        templates.append(["航班号", "保障开始", "保障结束", "本航班岗位", "曾用航班号"])
         positions = book.create_sheet("模板岗位")
         positions.append(["航班号", "岗位", "同时需要人数", "工作方式例外", "特殊开始", "特殊结束", "同航班专人专岗", "支援岗"])
         for flight in data["flightLibrary"]:
-            templates.append([flight["flightNo"], flight["windowStart"], flight["windowEnd"], "、".join(flight["roleNames"]) if "roleNames" in flight else "沿用通用岗位"])
+            templates.append([flight["flightNo"], flight["windowStart"], flight["windowEnd"], "、".join(flight["roleNames"]) if "roleNames" in flight else "沿用通用岗位", "、".join(flight.get('previousFlightNos', []))])
             for role in flight.get("roles", []):
                 base = next((config for config in day.role_configs if config.role_name == role["roleName"]), None)
                 dedicated = role.get("exclusiveSameFlight", base.exclusive_same_flight if base else False)
                 positions.append([flight["flightNo"], role["roleName"], role.get("requiredCount"), role.get("workModeOverride"), role.get("workStart"), role.get("workEnd"), "是" if dedicated else "否", "是" if role.get('supportRole', False) else "否"])
+    if 'dailyRoleLimits' in data:
+        daily = book.create_sheet('每日岗位次数上限')
+        daily.append(['岗位', '启用', '每人每天最多担任'])
+        for row in data['dailyRoleLimits']:
+            daily.append([row['roleName'], '是' if row['enabled'] else '否', row['maxCount']])
     if 'dedicatedSupportThreshold' in data:
         threshold = book.create_sheet('专岗支援阈值')
         threshold.append(['项目', '航班数量阈值'])
@@ -1724,6 +1746,9 @@ def import_complete_configuration(content):
         day=import_day(stream.getvalue(),service_date,allow_empty=True)
         day=replace(day,remarks=tuple(remarks),remarks_reviewed=reviewed,cells=tuple(replace(c,semantics=raw_by_pair[(c.flight_no,c.role_name)][1]) if (c.flight_no,c.role_name) in raw_by_pair else c for c in day.cells))
         data = {"day":imported_day_to_dict(day),"rotationEnabled":enabled,"rotationMinutes":settings["大件轮换分钟"],"source":_text(guide.get("资质来源"))}
+        if '每日岗位次数上限' in book.sheetnames:
+            data['dailyRoleLimits'] = [dict(roleName=_text(role), enabled=yes_no(enabled), maxCount=count)
+                for role, enabled, count in rows('每日岗位次数上限', ['岗位', '启用', '每人每天最多担任'])]
         if '专岗支援阈值' in book.sheetnames:
             threshold_rows = list(rows('专岗支援阈值', ['项目', '航班数量阈值']))
             if len(threshold_rows) != 1 or threshold_rows[0][0] != '重叠航班专人专岗支援阈值':
@@ -1839,14 +1864,21 @@ def import_complete_configuration(content):
             data["weeklyFlightPresets"] = weekly
         if "航班模板" in book.sheetnames:
             header = ["航班号", "保障开始", "保障结束"]
-            if _text(book["航班模板"].cell(1, 4).value):
+            has_roles = _text(book['航班模板'].cell(1, 4).value) == '本航班岗位'
+            if has_roles:
                 header.append("本航班岗位")
+            alias_column = 5 if has_roles else 4
+            has_aliases = _text(book['航班模板'].cell(1, alias_column).value) == '曾用航班号'
+            if has_aliases:
+                header.append('曾用航班号')
             library = []
             for row in rows("航班模板", header):
                 number, start, end = row[:3]
                 template = {"flightNo": _text(number), "windowStart": _work_time_text(start), "windowEnd": _work_time_text(end), "roles": []}
-                if len(row) == 4 and _text(row[3]) != "沿用通用岗位":
+                if has_roles and _text(row[3]) != "沿用通用岗位":
                     template["roleNames"] = [r.strip() for r in re.split(r"[、,，;；\n]+", _text(row[3])) if r.strip()]
+                if has_aliases and _text(row[alias_column - 1]):
+                    template['previousFlightNos'] = [r.strip() for r in re.split(r'[、,，;；\n]+', _text(row[alias_column - 1])) if r.strip()]
                 library.append(template)
             by_number = {f["flightNo"]: f for f in library}
             if "模板岗位" in book.sheetnames:

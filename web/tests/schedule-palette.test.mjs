@@ -7,15 +7,11 @@ import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import ts from 'typescript';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
-const javascript = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText;
 const url = text => `data:text/javascript;base64,${Buffer.from(text).toString('base64')}`;
-const model = url(javascript(await readFile(new URL('../src/workbench-model.ts', import.meta.url), 'utf8')));
-const groups = url(javascript(await readFile(new URL('../src/group-api.ts', import.meta.url), 'utf8')));
-const source = javascript(await readFile(new URL('../src/schedule-palette.ts', import.meta.url), 'utf8')).replace('"./workbench-model"', JSON.stringify(model)).replace('"./group-api"', JSON.stringify(groups));
-const { paletteHtml } = await import(url(source));
+const moduleBundle = await build({stdin:{contents:'export {paletteHtml} from "./schedule-palette"; export {scheduleExtras} from "./schedule-extras";',resolveDir:join(repo,'web/src')},bundle:true,write:false,format:'esm',target:'es2022'});
+const { paletteHtml, scheduleExtras } = await import(url(moduleBundle.outputFiles[0].text));
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const fixture = () => {
   const tasks = [
@@ -54,6 +50,26 @@ test('没有缺口时仍保留全员手调入口，已失效目标退回名单',
   assert.equal((markup.match(/<option/g)??[]).length,1);
   assert.equal((markup.match(/data-palette-member=/g)??[]).length,3);
   assert.equal(paletteHtml(plan,null),'');
+});
+
+test('人员查看编号按当前名单身份共享，统计乱序和零航班不改号、不重算次数',()=>{
+  const {plan,schedule}=fixture();
+  plan.day={serviceDate:'2064-08-24'};
+  schedule.memberFlights=[
+    {memberId:'m2',memberName:'丙',count:7,flightNos:['X1','X2']},
+    {memberId:'m0',memberName:'甲',count:0,flightNos:[]},
+    {memberId:'m1',memberName:'乙',count:2,flightNos:['X3','X4']},
+  ];
+  const palette=paletteHtml(plan,schedule),overview=scheduleExtras({plans:{p:plan}},plan,schedule);
+  for(const [id,number] of [['m0',1],['m1',2],['m2',3]]){
+    assert.match(palette,new RegExp(`data-palette-member="${id}"[^>]*>.*?data-personnel-number="${number}"`));
+    assert.match(overview,new RegExp(`<tr data-personnel-member="${id}"><td[^>]*data-personnel-number="${number}"`));
+  }
+  assert.match(overview,/<th>编号<\/th>/);
+  assert.match(overview,/>丙<\/button><\/th><td>7<\/td><td>X1、X2<\/td>/,'只显示领域原始统计，不用航班数组长度重算');
+  assert.match(overview,/>甲<\/button><\/th><td>0<\/td><td>尚无安排<\/td>/);
+  const renamed=structuredClone(schedule);renamed.members[0].name='丙';
+  assert.match(paletteHtml(plan,renamed),/data-palette-member="m0"[^>]*>.*?data-personnel-number="1"/,'同名也必须按身份编号');
 });
 
 test('目标岗位名单真实请求：状态分组、禁用冲突、旧回复隔离与失败不显示可安排', {timeout:60000}, async t=>{
@@ -104,12 +120,13 @@ test('目标岗位名单真实请求：状态分组、禁用冲突、旧回复�
   const [port,path]=portFile.trim().split(/\r?\n/);ws=new WebSocket(`ws://127.0.0.1:${port}${path}`);await new Promise(resolve=>ws.addEventListener('open',resolve,{once:true}));
   ws.addEventListener('message',event=>{const message=JSON.parse(event.data),request=pending.get(message.id);if(request){pending.delete(message.id);message.error?request.reject(Error(JSON.stringify(message.error))):request.resolve(message.result);}});
   const target=await call('Target.createTarget',{url:'about:blank'});sessionId=(await call('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
-  await call('Page.enable');await call('Page.navigate',{url:base});await until(()=>evaluate('!!window.paletteModule'),'模块载入');
+  await call('Page.enable');await call('Emulation.setDeviceMetricsOverride',{width:1000,height:1000,deviceScaleFactor:1,mobile:false});await call('Page.navigate',{url:base});await until(()=>evaluate('!!window.paletteModule'),'模块载入');
   const targetMarkup=`<section class="schedule-sheet"><table><tbody><tr><td class="drop-fixture" data-drop-ids='["drop-task"]' data-cell-id="drop-cell">待安排</td></tr></tbody></table></section>`;
   await evaluate(`window.testData=${JSON.stringify(fixture())};window.changed=[];window.ready=0;window.drops=[];window.starts=0;window.drag=new paletteModule.ScheduleDrag(document.getElementById('root'),{source:el=>({memberId:el.dataset.dragMember,taskIds:JSON.parse(el.dataset.taskIds)}),started:()=>starts++,drop:(source,target)=>drops.push({source,target})});window.mount=(target='')=>{window.dispose?.();drag.dispose();const root=document.getElementById('root');root.innerHTML=paletteModule.paletteHtml(testData.plan,testData.schedule,target)+${JSON.stringify(targetMarkup)};drag.bind();window.dispose=paletteModule.bindPalette(root,testData.state,testData.plan,{targetChanged:id=>{changed.push(id);mount(id);},peopleChanged:scope=>{drag.bind(scope);ready++;}});};mount();`);
   assert.equal(await evaluate("document.querySelectorAll('[data-palette-member]').length"),3);
   await evaluate("(()=>{const select=document.querySelector('[data-palette-target]');select.value='arrive/1';select.dispatchEvent(new Event('change'));})()");
   await until(()=>evaluate('window.ready===1'),'可安排回复');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-palette-member]')].map(e=>[e.dataset.paletteMember,e.querySelector('[data-personnel-number]')?.dataset.personnelNumber??null])"),[['m2','3'],['m3',null],['m4',null],['m0','1'],['m1','2']],'可用候选前移后仍按原名单编号，名单外不冒用编号');
   assert.equal(requests[0],'/api/workspace/candidates/plan%2F1/arrive%2F1?slot=1');
   assert.equal(await evaluate("document.querySelectorAll('.palette-available').length"),3);
   assert.equal(await evaluate("document.querySelectorAll('[data-palette-member][disabled]').length"),2);
@@ -124,6 +141,7 @@ test('目标岗位名单真实请求：状态分组、禁用冲突、旧回复�
   const touchDrop=async memberId=>{
     await evaluate('window.scrollTo(0,0)');await frame();
     const points=await evaluate(`(()=>{const center=el=>{const box=el.getBoundingClientRect();return{x:box.x+box.width/2,y:box.y+box.height/2};};return{from:center(document.querySelector('[data-palette-member=${memberId}]')),to:center(document.querySelector('.drop-fixture'))};})()`);
+    assert.ok(points.to.y<1000,'触屏测试落点必须在实际视口内');
     await call('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...points.from,id:1}]});await frame();
     await call('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:points.from.x+15,y:points.from.y,id:1}]});await frame();
     await call('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{...points.to,id:1}]});await frame();

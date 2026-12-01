@@ -27,19 +27,30 @@ class ScheduleColumnOrderTests(unittest.TestCase):
         self.assignments = tuple(Assignment(f.id, f.id) for f in self.flights)
         self.expected = ['CX937', 'TIE', 'KE0166', 'FD573', 'LATE', 'NEXT']
 
+    def table_entries(self, sheet, imported=False):
+        entries = []
+        for row in sheet:
+            if row[0].value != '岗位':
+                continue
+            headers = row[1:]
+            for cell in headers:
+                if cell.value is None:
+                    break
+                number = cell.value.split(' / ')[0] if imported else cell.value.split('\n')[0]
+                entries.append((number, sheet.cell(cell.row+1, cell.column).value))
+        return entries
+
     def check_sheet(self, content, *, header_has_times=False):
         book = load_workbook(BytesIO(content))
         self.addCleanup(book.close)
         sheet = book.worksheets[0]
-        columns = [c.value for c in sheet[2]][1:]
-        if header_has_times:
-            columns = [c.split(' / ')[0] for c in columns]
-        self.assertEqual(self.expected, columns)
-        for column, number in enumerate(self.expected, 2):
-            self.assertIn('人员'+number, sheet.cell(3, column).value)
+        entries = self.table_entries(sheet, header_has_times)
+        self.assertEqual(self.expected, [number for number, _ in entries])
+        for number, text in entries:
+            self.assertIn('人员'+number, text)
             for other in self.expected:
                 if other != number:
-                    self.assertNotIn('人员'+other, sheet.cell(3, column).value)
+                    self.assertNotIn('人员'+other, text)
 
     def test_imported_table_sorts_headers_and_people_without_mutating_input(self):
         before = deepcopy(self.day)
@@ -56,13 +67,11 @@ class ScheduleColumnOrderTests(unittest.TestCase):
             book = load_workbook(BytesIO(content))
             self.addCleanup(book.close)
             sheet = book.worksheets[0]
-            columns = [cell.value for cell in sheet[2]][1:]
-            if header_has_times:
-                self.assertIn('待确认时间', columns[0])
-                columns = [value.split(' / ')[0] for value in columns]
-            self.assertEqual([flight.flight_no for flight in self.flights], columns)
-            for column, number in enumerate(columns, 2):
-                self.assertIn('人员'+number, sheet.cell(3, column).value)
+            self.assertIn('待确认时间', sheet['B2'].value)
+            entries = self.table_entries(sheet, header_has_times)
+            self.assertEqual([flight.flight_no for flight in self.flights], [number for number, _ in entries])
+            for number, text in entries:
+                self.assertIn('人员'+number, text)
         self.assertEqual(before, day)
 
     def test_formal_and_archived_tables_follow_the_same_order_without_mutating_snapshots(self):

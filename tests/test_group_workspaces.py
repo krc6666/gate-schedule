@@ -127,7 +127,7 @@ class GroupWorkspaceTests(unittest.TestCase):
         target.import_configuration('B', preview['expectedRevision'], preview['payload'])
         target = GroupWorkspaces(Path(self.directory.name)/'target.sqlite3')
         for identity, plan in self.groups.workbench('A').backup()['state']['plans'].items():
-            self.assertEqual(plan, target.workbench('A').backup()['state']['plans'][identity])
+            self.assertEqual(plan['adopted'], target.workbench('A').backup()['state']['plans'][identity]['adopted'])
         self.assertEqual(1, target.workbench('B').priority_statistics('2026-08')['totals'][0]['count'])
         self.assertEqual(45, target.workbench('B').snapshot()['configuration']['rotationMinutes'])
         a_before = target.workbench('A').backup()

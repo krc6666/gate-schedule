@@ -23,11 +23,11 @@ from .domain import validate_weekly_flights
 from .domain import ValidationIssue
 from .domain import draft_blocking_issues
 from .domain import validate_handoff_preferences, default_handoff_preferences, validate_display_preferences, general_handoff_preferences
-from .flight_configuration import save_template, fill_day
+from .flight_configuration import save_template, fill_day, create_template, edit_template
 from .domain import default_balance_settings, validate_balance_settings, member_flight_participation
 from .priority_statistics import priority_statistics, priority_counts_before, formal_history, next_formal_revision, role_statistics
 from .duty_roster import duty_statistics, update_slot, export_roster, preview_roster, validate_roster_row
-from .domain import validate_duty_roster
+from .domain import validate_duty_roster, normalize_duty_roster
 from .domain import default_team_leader_settings, validate_team_leader_settings, default_half_rest_settings, validate_half_rest_settings, HALF_REST_LABELS
 from .domain import PERSONNEL_STATUSES, personnel_states, validate_personnel_details
 from .domain import validate_relaxed_shift_settings
@@ -43,7 +43,7 @@ from .configuration_status import generation_context, configuration_status
 from .workspace_workflow import plan_for_date, history_plan_ids, carry_flights, carry_attendance, clear_history, prepare_replacement
 from .domain import COVERAGE_PRIORITIES, task_coverage_priority, single_switch_role_settings
 from .domain import template_required_count
-from .domain import dedicated_support_threshold
+from .domain import dedicated_support_threshold, validate_daily_role_limits
 from .domain import validate_work_rules, suggested_work_rules, grouped_work_rules, task_handoff_options, empty_work_rules
 
 
@@ -112,11 +112,11 @@ def _plan_projection(plan_payload, rule_payload):
         if day.get('workRules') != rules:
             work_scene, _ = plan_scenario({**plan, 'day': {**day, 'workRules': rules}})
     notice = f'{day["serviceDate"]} 尚未选择当天人员。请选择谁来上班，再生成排班。' if day['flights'] and not any(a.get('participating') for a in day.get('memberAvailability', [])) else None
-    message = plan.get('message', '草稿已保存')
+    message = plan.get('message', '当前班表已保存')
     message = message.replace('时间待核对：非专岗已按工作完成或有人接替后释放，请现场核对交接。', '')
     legacy_prefix = '原班表已归档；新日期暂时无合法安排，已保留未完成草稿：'
     if message.startswith(legacy_prefix):
-        message = '上一班已归档；新一天草稿已保存。' + (notice or _solver_summary(scenario, message[len(legacy_prefix):].split('；')))
+        message = '上一班已归档；新一天班表已保存。' + (notice or _solver_summary(scenario, message[len(legacy_prefix):].split('；')))
     assignments = read_assignments(plan['draft'])
     if scenario:
         issues += issue_data(scenario, validate_schedule(scenario, assignments))
@@ -141,7 +141,7 @@ def _plan_projection(plan_payload, rule_payload):
         'preparationNotice': notice, 'schedule': schedule_data(scenario, assignments) if scenario else None,
         'issues': issues, 'valid': bool(scenario and scenario.tasks) and not any(i.get('severity') != 'warning' for i in issues),
         'editFeedback': {'hasWarnings': bool(edit_issues), 'issues': edit_issues,
-                         'message': ('已保存为待处理草稿：' + _input_summary(edit_issues)) if edit_issues else message},
+                         'message': ('已保存为待处理班表：' + _input_summary(edit_issues)) if edit_issues else message},
         'formalSchedule': formal_schedule, 'formalIssues': current_schedule_issues(formal.get('issues', [])) if formal else [],
         'formalCellDrafts': formal.get('cellDrafts', {}) if formal else {}, 'formalDay': formal['day'] if formal else None,
         'formalCellNotes': formal.get('cellNotes', {}) if formal else {},
@@ -180,7 +180,8 @@ class Workbench:
         if self._default_group and isinstance(self.store, LocalStateStore) and self.store.read_document('group-workspaces-v1') is not None:
             from .group_workspaces import GroupWorkspaces, _GroupStore
             self.store = _GroupStore(GroupWorkspaces(self.store.database_path), 'A')
-        return normalize_document(self.store.read_document(self.KEY))
+        from .current_schedule import synchronize
+        return synchronize(normalize_document(self.store.read_document(self.KEY)))
 
     def snapshot(self):
         # Every store read already returns an owned, isolated document.
@@ -238,11 +239,17 @@ class Workbench:
                 current=selected.get('adopted'), service_date=day)['current'] if selected.get('adopted') else None
         return state
 
-    def _commit(self, state, expected):
+    def _commit(self, state, expected, *, template_edit=None):
+        from .current_schedule import synchronize
+        synchronize(state)
         state["revision"] = expected + 1
         self.validate(state)
         try:
-            self.store.compare_and_save(self.KEY, expected, state)
+            group_edit = getattr(self.store, 'compare_and_save_template_edit', None)
+            if template_edit is not None and group_edit is not None:
+                group_edit(self.KEY, expected, state, template_edit)
+            else:
+                self.store.compare_and_save(self.KEY, expected, state)
         except ValueError as error:
             raise WorkspaceError(str(error)) from error
         return self.snapshot()
@@ -316,6 +323,7 @@ class Workbench:
         plan["message"] = "准备资料已保存；输入改变，旧预览已失效。正式班表保留"
 
     def execute(self, expected, action, payload, plan_id=None, *, control=None):
+        template_edit = None
         state = self._load()
         if type(expected) is not int or state["revision"] != expected:
             raise WorkspaceError("数据版本已更新，请重新读取；当前输入未被覆盖")
@@ -338,6 +346,8 @@ class Workbench:
             if 'dedicatedSupportThreshold' in payload:
                 state['dedicatedSupportThreshold'] = dedicated_support_threshold(payload['dedicatedSupportThreshold'])
             self._save_base_settings(state, payload["configuration"])
+            if "dailyRoleLimits" in payload:
+                state["dailyRoleLimits"] = validate_daily_role_limits(payload["dailyRoleLimits"], [r["roleName"] for r in state["configuration"]["roleConfigs"]])
             self._save_balance(state, payload)
             if "relaxedShiftSettings" in payload:
                 state["relaxedShiftSettings"] = validate_relaxed_shift_settings(payload["relaxedShiftSettings"], state['relaxedShiftSettings'])
@@ -366,6 +376,8 @@ class Workbench:
             self._adjust_priority_count(state, payload)
         elif action == "save-duty-settings":
             incoming = deepcopy(payload)
+            if 'monthAnchors' not in incoming and 'monthAnchors' in state['dutyRoster']:
+                incoming['monthAnchors'] = deepcopy(state['dutyRoster']['monthAnchors'])
             if 'eveningPreferences' not in incoming and 'eveningPreferences' in state['dutyRoster']:
                 incoming['eveningPreferences'] = deepcopy(state['dutyRoster']['eveningPreferences'])
             incoming = validate_duty_roster(incoming, {p['id'] for p in state['people']})
@@ -391,11 +403,18 @@ class Workbench:
             candidate['overrides'] = [r for r in candidate['overrides'] if r['date'] not in dates] + rows
             validate_duty_roster(candidate, {p['id'] for p in state['people']})
             for row in rows:
+                if row['date'] not in {r['date'] for r in duty_statistics(state, row['date'][:7])['rows']}:
+                    raise WorkspaceError('导入日期不是本月工作班，请按当前轮值模板填写')
                 issues = [m for m in validate_roster_row(state, row) if not m.endswith('待安排')]
                 if issues: raise WorkspaceError('；'.join(issues))
             state['dutyRoster'] = candidate
         elif action == "save-flight-template":
             save_template(state, payload)
+        elif action == 'create-flight-template':
+            create_template(state, payload)
+        elif action == 'edit-flight-template':
+            edit_template(state, payload)
+            template_edit = payload
         elif action == 'set-support-mode':
             from .domain import support_configuration
             state['supportMode'] = support_configuration(payload.get('enabled'))['enabled']
@@ -517,12 +536,23 @@ class Workbench:
             status = payload.get("status", existing.get("status", "正常") if existing else "正常")
             remark = payload.get("remark", existing.get("remark", "") if existing else "")
             validate_personnel_details(status, remark)
+            for field in ('dutyQualified', 'standbyQualified'):
+                if field in payload and type(payload[field]) is not bool:
+                    raise WorkspaceError('值班与备勤资质必须是布尔值')
             person = Personnel(person_id, name, tuple(dict.fromkeys(roles)), payload.get("active", existing["active"] if existing else True), leader, status, remark)
             saved = {"id": person.id, "name": person.name, "eligibleRoleNames": list(person.eligible_role_names), "active": person.active, "teamLeader": person.team_leader, "status": person.status, "remark": person.remark}
             if existing is not None:
                 existing.update(saved)
             else:
                 state["people"].append(saved)
+            for field, key in (('dutyQualified', 'dutyMemberIds'), ('standbyQualified', 'standbyMemberIds')):
+                if field not in payload:
+                    continue
+                members = state['dutyRoster'][key]
+                if payload[field] and person_id not in members:
+                    members.append(person_id)
+                elif not payload[field] and person_id in members:
+                    members.remove(person_id)
         elif action == "delete-person":
             person = next((p for p in state["people"] if p["id"] == payload.get("id") and not p.get("deleted", False)), None)
             if person is None:
@@ -603,20 +633,25 @@ class Workbench:
             for name in imported_day_to_dict(imported_day_from_dict(day))["memberNames"]:
                 if not any(p["name"] == name for p in state["people"]):
                     state["people"].append({"id": str(uuid4()), "name": name, "eligibleRoleNames": [], "active": True})
-            plan = {"id": plan_id, "day": day, "inputRevision": 0, "draft": [], "adopted": None, "rotationMinutes": 60, "rotationEnabled": True, "memberIds": {}, "preview": None, "message": "已创建未完成草稿"}
+            plan = {"id": plan_id, "day": day, "inputRevision": 0, "draft": [], "adopted": None, "rotationMinutes": 60, "rotationEnabled": True, "memberIds": {}, "preview": None, "message": "已创建待完善班表"}
             plan["balanceSettings"] = deepcopy(state["balanceSettings"])
             apply_personnel_policy(plan, state)
             if action == "new-plan":
                 plan.update(rotationMinutes=state["configuration"]["rotationMinutes"], rotationEnabled=state["configuration"]["rotationEnabled"])
             plan['dedicatedSupportThreshold'] = state['dedicatedSupportThreshold']
+            plan['dailyRoleLimits'] = deepcopy(state.get('dailyRoleLimits', []))
             plan['dedicatedSupportRetention'] = True
             sync_roster(plan, state["people"], refresh=action == "new-plan")
+            from .current_schedule import remember_templates
+            remember_templates(state, plan)
             state["plans"][plan_id] = plan
             if action == 'import-plan' and existing:
                 prepare_replacement(existing, day, state)
                 state['plans'].pop(plan_id)
                 plan_id = existing['id']
             state["selectedPlanId"] = plan_id
+        elif plan is not None and plan.get('historyOnly'):
+            raise WorkspaceError('该记录仅保留为只读历史，请打开该日期的当前班表')
         elif action == "select-plan":
             if plan is None:
                 raise WorkspaceError("计划不存在")
@@ -664,7 +699,7 @@ class Workbench:
             sync_roster(plan, state["people"], refresh=True)
             plan["inputRevision"] += 1
             plan["draft"], plan["preview"] = [], None
-            plan["message"] = "已载入基础岗位、资质及规则；当前草稿重置，正式结果保留"
+            plan["message"] = "已载入基础岗位、资质及规则；当前班表重置，正式结果保留"
         elif action == "assign":
             values = read_assignments(payload["assignments"])
             scenario, _ = plan_scenario(plan)
@@ -675,7 +710,7 @@ class Workbench:
             if any(a.task_id not in tasks or a.member_id not in members for a in values):
                 raise WorkspaceError("分配引用了不存在的任务或人员")
             plan["draft"] = _assignment_data(values)
-            plan["message"] = "草稿已保存；可以连同校验问题采用归档和导出"
+            plan["message"] = "当前班表已保存；可以连同校验问题采用归档和导出"
         elif action == "edit-cell":
             self._edit_cell(plan, payload)
         elif action == "edit-slot":
@@ -687,7 +722,7 @@ class Workbench:
             except ValueError as error:
                 raise WorkspaceError(str(error)) from error
             plan["draft"] = _assignment_data(values)
-            plan["message"] = "人员已更新并保存草稿"
+            plan["message"] = "人员已更新并保存当前班表"
         elif action == "undo-edit":
             undo = plan.get("undoEdit")
             if not undo or undo["atRevision"] != expected:
@@ -718,7 +753,7 @@ class Workbench:
             plan["draft"], plan["preview"] = [], None
             plan.pop("cellDrafts", None)
             plan.pop('cellNotes', None)
-            plan["message"] = "当前草稿已清空，原正式班表保留"
+            plan["message"] = "当前班表已清空，原正式班表保留"
         elif action == "solve":
             if plan.get("balanceSettings", default_balance_settings()) != state["balanceSettings"] or self._personnel_policy_changed(plan, state):
                 plan['balanceSettings'] = deepcopy(state['balanceSettings'])
@@ -737,21 +772,13 @@ class Workbench:
                 plan.update(rotation)
             self._solve(plan, state, control)
         elif action == "cancel-preview":
-            if plan["preview"]:
-                baseline = plan['preview'].get('previousConfigurationBaseline')
-                if baseline is None:
-                    plan.pop('configurationBaseline', None)
-                else:
-                    plan['configurationBaseline'] = baseline
-                return_id = plan["preview"].get("returnPlanId")
-                plan["draft"] = plan["preview"]["previousDraft"]
-                if return_id in state["plans"]:
-                    state["selectedPlanId"] = return_id
-            plan["preview"] = None
-            plan["message"] = "已取消预览，原草稿与正式班表保留"
+            raise WorkspaceError('已移除取消生成预览；每天只保留当前班表')
+        elif action == 'acknowledge-template-sync':
+            from .current_schedule import acknowledge_sync
+            acknowledge_sync(plan)
         elif action in ("adopt", "archive-only"):
             self._adopt(plan, next_formal_revision(state), state)
-            plan["message"] = "当前班表已归档，可以继续查看或编辑草稿" if action == "archive-only" else "正式班表已采用并保存，可以导出"
+            plan["message"] = "当前班表已归档，可以继续查看或编辑当前班表" if action == "archive-only" else "正式班表已采用并保存，可以导出"
         elif action == "archive-next":
             day = _prepare_day(payload["day"])
             if date.fromisoformat(day["serviceDate"]) <= date.fromisoformat(plan["day"]["serviceDate"]):
@@ -765,7 +792,7 @@ class Workbench:
             self._adopt(plan, next_formal_revision(state), state)
             existing = plan_for_date(state, day['serviceDate'])
             next_id = existing['id'] if existing else str(uuid4())
-            next_plan = {"id": next_id, "day": day, "inputRevision": 0, "draft": [], "adopted": None, **rotation, "memberIds": deepcopy(plan["memberIds"]), "preview": None, "message": "已归档原班表并创建下一班草稿，请确认航班、岗位设置和当天出勤"}
+            next_plan = {"id": next_id, "day": day, "inputRevision": 0, "draft": [], "adopted": None, **rotation, "memberIds": deepcopy(plan["memberIds"]), "preview": None, "message": "已归档原班表并创建下一班班表，请确认航班、岗位设置和当天出勤"}
             next_plan["balanceSettings"] = deepcopy(state["balanceSettings"])
             if existing:
                 next_plan['adopted'] = deepcopy(existing.get('adopted'))
@@ -776,8 +803,8 @@ class Workbench:
             except WorkspaceError as error:
                 if control and control.stopped.is_set():
                     raise
-                next_plan['message'] = '后天暂未排出安排，已保留待处理草稿：' + str(error)
-            next_plan["message"] = f'已归档 {plan["day"]["serviceDate"]}，并生成 {day["serviceDate"]} 草稿。' + next_plan["message"]
+                next_plan['message'] = '后天暂未排出安排，已保留待处理班表：' + str(error)
+            next_plan["message"] = f'已归档 {plan["day"]["serviceDate"]}，并生成 {day["serviceDate"]} 当前班表。' + next_plan["message"]
             state["plans"][next_id] = next_plan
             state["selectedPlanId"] = next_id
         else:
@@ -797,9 +824,9 @@ class Workbench:
             plan["undoEdit"] = {"atRevision": expected + 1, "before": before_edit}
             plan["lastEdit"] = {"taskIds": sorted(affected), "cellIds": cell_ids}
         if control:
-            control.stage("保存草稿与核对数据版本")
-            return control.finish(lambda: self._commit(state, expected))
-        return self._commit(state, expected)
+            control.stage("保存当前班表与核对数据版本")
+            return control.finish(lambda: self._commit(state, expected, template_edit=template_edit))
+        return self._commit(state, expected, template_edit=template_edit)
 
 
     def _solve(self, plan, state=None, control=None):
@@ -818,6 +845,12 @@ class Workbench:
             plan.pop('undoEdit', None)
         if state is not None:
             from .domain import support_configuration
+            limits = deepcopy(state.get('dailyRoleLimits', []))
+            if plan.get('dailyRoleLimits') != limits:
+                plan['dailyRoleLimits'] = limits
+                plan['inputRevision'] += 1
+                plan['preview'] = None
+                plan.pop('undoEdit', None)
             threshold = state['dedicatedSupportThreshold']
             if plan.get('dedicatedSupportThreshold') != threshold:
                 plan['dedicatedSupportThreshold'] = threshold
@@ -830,11 +863,6 @@ class Workbench:
                 plan['inputRevision'] += 1
                 plan['preview'] = None
                 plan.pop('undoEdit', None)
-        previous_baggage_scenario = None
-        if (state is not None and not plan['day'].get('workRulesOverride')
-                and (plan['day'].get('workRules') or {}).get('baggageWindow')
-                    != state.get('workRules', {}).get('baggageWindow')):
-            previous_baggage_scenario, _ = plan_scenario(plan)
         if state is not None:
             preferences = deepcopy(state.get('handoffPreferences', []))
             if plan['day'].get('flowPreferences') != preferences or 'flowPreferences' not in plan['day']:
@@ -869,7 +897,7 @@ class Workbench:
             plan['preview'] = None
             plan.pop('undoEdit', None)
         scenario, issues = plan_scenario(plan)
-        issues += pending_issues(plan)
+        issues += [issue for issue in pending_issues(plan) if issue['code'] != 'template_sync']
         if issues or scenario is None or not scenario.tasks:
             raise WorkspaceError(_input_summary(issues) or "请选择航班并配置岗位人数和资质")
         previous_roles = set()
@@ -888,12 +916,12 @@ class Workbench:
                     member_flight_role_participation(old_scenario, read_assignments(previous['assignments'])))
         counts = {**priority_counts_before(state, scenario.service_date),
             **priority_counts_before(state, scenario.service_date, by_flight=True)} if state else {}
-        duty = next((r['dutyMemberId'] for r in duty_statistics(state, scenario.service_date[:7])['rows']
-                     if r['date'] == scenario.service_date), None) if state else None
+        duty = next((r['dutyMemberIds'] for r in duty_statistics(state, scenario.service_date[:7])['rows']
+                     if r['date'] == scenario.service_date), []) if state else []
         result = solve(scenario, allow_partial=True, previous_roles=previous_roles, priority_counts=counts,
             control=control,
             relaxed_settings=state['relaxedShiftSettings'] if state else None,
-            relaxed_counts=relaxed_counts_before(state, scenario.service_date) if state else {}, duty_member_id=duty,
+            relaxed_counts=relaxed_counts_before(state, scenario.service_date) if state else {}, duty_member_ids=tuple(i for i in duty if i),
             duty_preferences=state['dutyRoster'].get('eveningPreferences', []) if state else [])
         values = control.latest if control and control.stopped.is_set() and control.keep else result.assignments
         if control:
@@ -901,33 +929,33 @@ class Workbench:
         final_issues = validate_schedule(scenario, values)
         if (result.status not in ("OPTIMAL", "FEASIBLE") and not (control and control.keep and values is not None)) or draft_blocking_issues(final_issues):
             raise WorkspaceError("暂时排不开：" + _solver_summary(scenario, result.diagnostics))
-        if previous_baggage_scenario is not None:
-            unchanged = unchanged_task_ids(previous_baggage_scenario, scenario)
-            members = {m.id for m in scenario.members}
-            # Cancel can restore only assignments whose full task facts remain
-            # valid; equal IDs alone do not prove a changed turn is the same job.
-            plan['draft'] = [a for a in plan['draft'] if a['taskId'] in unchanged and a['memberId'] in members]
-        if plan["preview"] is None:
-            plan["preview"] = {"previousDraft": deepcopy(plan["draft"]), "inputRevision": plan["inputRevision"],
-                               'previousConfigurationBaseline': deepcopy(plan.get('configurationBaseline'))}
+        plan['preview'] = None
         plan["draft"] = _assignment_data(values)
+        if plan.get('templateSyncUnplaced'):
+            from .current_schedule import acknowledge_sync
+            # The user explicitly replaced the current result by solving again.
+            # Preserve previous names as provenance, not as another selectable plan.
+            acknowledge_sync(plan)
         if state is not None:
             plan['configurationBaseline'] = generation_context(state, plan)
         plan["historyReferenceDate"] = previous_date
         problems = [i for i in final_issues if i.severity != 'warning']
-        plan["message"] = ("已生成未完成草稿：" + _input_summary(issue_data(scenario, problems)) + "。可保留问题归档或导出。") if problems else "排班已生成并保存，可以调整或继续归档排后天。"
+        plan["message"] = ("已生成待完善班表：" + _input_summary(issue_data(scenario, problems)) + "。可保留问题归档或导出。") if problems else "排班已生成并保存，可以调整或继续归档排后天。"
         if state is not None:
             from .domain import duty_evening_task_groups
             groups = duty_evening_task_groups(scenario, state['dutyRoster'].get('eveningPreferences', []))
             if groups:
-                duty_name = next((m.name for m in scenario.members if m.id == duty), None)
-                matched = next((row for row, tasks in groups if any(a.member_id == duty and a.task_id in tasks for a in values)), None)
-                if matched:
-                    plan['message'] += f"值班晚间岗位：{duty_name}已优先安排{matched['flightNo']}／{matched['roleName']}。"
-                elif duty_name:
-                    plan['message'] += f"值班晚间岗位：{duty_name}未能安排所选岗位，请检查当天需求、资格及时间冲突；原限制仍执行。"
-                else:
-                    plan['message'] += '值班晚间岗位：当天值班人员未配置或未参加本次排班，未应用优先项。'
+                for identity in duty or [None, None]:
+                    duty_name = next((m.name for m in scenario.members if m.id == identity), None)
+                    matched = next(((row, a.task_id) for row, tasks in groups for a in values if a.member_id == identity and a.task_id in tasks), None)
+                    if matched:
+                        row, task_id = matched
+                        actual_role = next(t.role_id for t in scenario.tasks if t.id == task_id)
+                        plan['message'] += f"值班晚间岗位：{duty_name}已优先安排{row['flightNo']}／{actual_role}。"
+                    elif duty_name:
+                        plan['message'] += f"值班晚间岗位：{duty_name}未能安排所选岗位，请检查当天需求、资格及时间冲突；原限制仍执行。"
+                    else:
+                        plan['message'] += '值班晚间岗位：一名值班人员未配置或未参加本次排班，未应用优先项。'
         dedicated = {t.id for t in scenario.tasks if t.exclusive_same_flight}
         dedicated_shortfalls = [i for i in final_issues if i.code == 'coverage_shortfall' and i.task_id in dedicated]
         if dedicated_shortfalls:
@@ -950,11 +978,13 @@ class Workbench:
             plan["preview"] = None
             return
         plan["adopted"] = {"archiveVersion":1, "issues":deepcopy(issues), "cellDrafts":deepcopy(plan.get('cellDrafts', {})), "inputRevision": plan["inputRevision"], "scenario": scenario_to_dict(scenario) if scenario else None, "assignments": _assignment_data(values), "day": deepcopy(plan["day"]), "memberIds": deepcopy(plan["memberIds"]), "rotationMinutes": plan["rotationMinutes"], "rotationEnabled": plan["rotationEnabled"]}
+        if plan.get('templateSyncReview'):
+            plan['adopted']['templateSyncReview'] = deepcopy(plan['templateSyncReview'])
         if plan.get('cellNotes'):
             plan['adopted']['cellNotes'] = deepcopy(plan['cellNotes'])
         if state is not None:
-            plan['adopted']['dutyMemberId'] = next((r['dutyMemberId'] for r in
-                duty_statistics(state, plan['day']['serviceDate'][:7])['rows'] if r['date'] == plan['day']['serviceDate']), None)
+            plan['adopted']['dutyMemberIds'] = next((r['dutyMemberIds'] for r in
+                duty_statistics(state, plan['day']['serviceDate'][:7])['rows'] if r['date'] == plan['day']['serviceDate']), [None, None])
         if "balanceSettings" in plan:
             plan["adopted"]["balanceSettings"] = deepcopy(plan["balanceSettings"])
         for key in ("teamLeaderSettings", "teamLeaderIds", "personnelStates", "halfRestSettings"):
@@ -997,7 +1027,7 @@ class Workbench:
                 plan.setdefault("cellDrafts", {})[cell["id"]] = ' / '.join(names) if notes else payload['text'].strip()
             else:
                 plan.get("cellDrafts", {}).pop(cell["id"], None)
-            plan["message"] = "姓名已保存为待完善草稿，请确认该格岗位人数、工作方式和当天人员" if names else "手填文字已保存，仅供显示和导出，不计入排班及统计"
+            plan["message"] = "姓名已保存为待完善记录，请确认该格岗位人数、工作方式和当天人员" if names else "手填文字已保存，仅供显示和导出，不计入排班及统计"
             return
         total = sum(tasks[s["task_id"]].required_count for s in segments)
         if len(segments) > 1 and names and len(names) != total:
@@ -1020,7 +1050,7 @@ class Workbench:
             offset += task.required_count
         plan["draft"] = values
         plan.get("cellDrafts", {}).pop(cell["id"], None)
-        plan["message"] = "姓名已保存为草稿；名单外文字仅供显示和导出，不计入排班及统计" if notes else "姓名已保存为草稿；资质、人数和时间冲突已重新校验"
+        plan["message"] = "姓名已保存为当前班表；名单外文字仅供显示和导出，不计入排班及统计" if notes else "姓名已保存为当前班表；资质、人数和时间冲突已重新校验"
 
     def _configure_cell(self, plan, payload):
         cell = self._cell(plan, payload["cellId"])
@@ -1116,7 +1146,7 @@ class Workbench:
         for cell_id, cell_names in pending.items():
             self._edit_cell(plan, {'cellId': cell_id, 'text': ' / '.join([*cell_names, *plan.get('cellNotes', {}).get(cell_id, [])])})
         plan["message"] = ("拖动已保存；临时岗位姓名已保留，人数和工作方式待确认" if pending
-                           else "拖动已保存为草稿；有冲突时须修正后才能采用")
+                           else "拖动已保存为当前班表；有冲突时须修正后才能采用")
 
 
     @staticmethod
@@ -1232,6 +1262,8 @@ class Workbench:
             candidate = self._migrate_legacy(backup["state"])
         elif backup.get("formatVersion") == 2:
             candidate = with_configuration(deepcopy(backup["state"]))
+            if 'dutyRoster' in candidate:
+                candidate['dutyRoster'] = normalize_duty_roster(candidate['dutyRoster'])
         else:
             raise WorkspaceError("备份版本不支持；当前数据未改变")
         if candidate.get("stateVersion") != 2 or candidate.get("timeVersion") != 2:
@@ -1279,21 +1311,36 @@ class Workbench:
         plans = {plan_id: plan}
         if imported is not None and not linked:
             draft_id = str(uuid4())
-            plans[draft_id] = {"id": draft_id, "day": imported_day_to_dict(imported_day_from_dict(imported)), "inputRevision": 0, "draft": [], "rotationMinutes": interval, "rotationEnabled": enabled, "memberIds": {}, "preview": None, "message": "旧日表另存草稿；无法证明与旧正式结果对应，未按日期强行配对", "adopted": None}
+            plans[draft_id] = {"id": draft_id, "day": imported_day_to_dict(imported_day_from_dict(imported)), "inputRevision": 0, "draft": [], "rotationMinutes": interval, "rotationEnabled": enabled, "memberIds": {}, "preview": None, "message": "旧日表另存当前班表；无法证明与旧正式结果对应，未按日期强行配对", "adopted": None}
         return {"stateVersion": 2, "timeVersion": 2, "revision": 0, "selectedPlanId": plan_id, "people": [], "plans": plans, "migrationReport": [{"taskMapping": mapping, "inputLinked": linked, "note": "保持原人员与时段，未重新求解；无法对应的旧日表单独保留"}]}
 
-    def export(self, plan_id):
-        plan = self._load()["plans"].get(plan_id)
-        if not plan or not plan["adopted"]:
+    def export(self, plan_id, *, group_id=None, view='formal'):
+        state = self._load()
+        plan = state["plans"].get(plan_id)
+        if view not in ('formal', 'current'):
+            raise WorkspaceError('导出状态无效')
+        if not plan or view == 'formal' and not plan["adopted"]:
             raise WorkspaceError("尚无归档班表，请先采用保存；可以保留问题归档和导出")
-        formal = plan["adopted"]
-        validate_document(self._load())
+        if view == 'current':
+            current_scenario, current_issues = archive_review(plan)
+            formal = {'archiveVersion': 1, 'day': plan['day'],
+                      'scenario': scenario_to_dict(current_scenario) if current_scenario else None,
+                      'assignments': plan['draft'], 'issues': current_issues,
+                      'cellDrafts': plan.get('cellDrafts', {}), 'cellNotes': plan.get('cellNotes', {})}
+        else:
+            formal = plan["adopted"]
+        validate_document(state)
         scenario = scenario_from_dict(formal["scenario"]) if formal.get('scenario') else None
         assignments = read_assignments(formal["assignments"])
+        service_date = formal.get('day', {}).get('serviceDate') or scenario.service_date
+        roster = duty_statistics(state, service_date[:7])
+        context = {'group_label': f'{group_id}组' if group_id else '', 'duty_summary': {
+            'row': next((r for r in roster['rows'] if r['date']==service_date), None),
+            'names': {p['id']:p['name'] for p in state['people']}, 'enabled': state['dutyRoster']['enabled']}}
         if formal.get('archiveVersion') == 1:
             from .excel_io import export_archived_schedule
-            return export_archived_schedule(formal['day'], scenario, assignments, formal['issues'], formal.get('cellDrafts', {}), formal.get('cellNotes', {}))
-        return export_formal_schedule(scenario, assignments)
+            return export_archived_schedule(formal['day'], scenario, assignments, formal['issues'], formal.get('cellDrafts', {}), formal.get('cellNotes', {}), current=view=='current', **context)
+        return export_formal_schedule(scenario, assignments, **context)
 
     def candidates(self, plan_id, task_id, slot=0):
         state = self._load()

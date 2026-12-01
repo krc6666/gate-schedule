@@ -369,7 +369,7 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
   assert.equal(await evaluate("document.querySelector('[data-display-value=cellSize]').textContent"),'120%');
   assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-zoom-sheet] table')).zoom"),'1.2','整表缩放单独生效');
   assert.equal(await evaluate("document.querySelector('[data-zoom-sheet] table').style.getPropertyValue('--schedule-cell-font-scale')"),'1.2','格内字号独立生效');
-  const controls=await evaluate("(()=>{const cell=document.querySelector('th.flight-role'),addButton=cell.querySelector('.cell-pick-button'),add=addButton.getBoundingClientRect(),clear=cell.querySelector('[data-clear-position]').getBoundingClientRect();return {add:{x:add.x,y:add.y,width:add.width},clear:{x:clear.x,y:clear.y,width:clear.width},cell:{x:cell.getBoundingClientRect().x,width:cell.getBoundingClientRect().width}}})()");
+  const controls=await evaluate("(()=>{const cell=document.querySelector('.wb-matrix td[data-cell-id]'),addButton=cell.querySelector('.cell-pick-button'),add=addButton.getBoundingClientRect(),clear=cell.querySelector('[data-clear-position]').getBoundingClientRect();return {add:{x:add.x,y:add.y,width:add.width},clear:{x:clear.x,y:clear.y,width:clear.width},cell:{x:cell.getBoundingClientRect().x,width:cell.getBoundingClientRect().width}}})()");
   assert.ok(controls.add.width>0&&controls.clear.width>0);
   assert.ok(controls.add.x<controls.clear.x&&controls.clear.x+controls.clear.width<controls.cell.x+controls.cell.width,'新增与清空按钮固定于格内两侧');
   await mutate(()=>click('[data-display-adjust="zoom:reset"]'));
@@ -529,7 +529,7 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
   const mergedCell = `${sharedSelector} [data-drag-member]`;
   const mergedInfo=await evaluate(`(() => {const e=document.querySelector(${JSON.stringify(sharedSelector)}).closest('td');return {span:e.colSpan,columns:JSON.parse(e.dataset.sharedBaggage),ids:JSON.parse(e.dataset.dropIds)};})()`);
   assert.ok(mergedInfo.columns.includes(sharedColumns[1]),'覆盖同一任务的两航班共享一格');
-  assert.equal(mergedInfo.span,2*mergedInfo.columns.length-1,'共享格横跨后续航班岗位及人员列');
+  assert.equal(mergedInfo.span,mergedInfo.columns.length,'共享格只跨实际航班列，岗位统一在左侧');
   const expectedSharedIds=[...new Set(mergedInfo.columns.flatMap(c=>baggage[c].map(s=>s.task_id)))];
   assert.deepEqual(new Set(mergedInfo.ids),new Set(expectedSharedIds),'合并格包含两列完整任务并去重');
   for(const column of mergedInfo.columns.slice(1)) assert.equal(await evaluate(`!!document.querySelector('[data-edit-cell="大件行李拦截"][data-column="${column}"]')`),false,'不重复显示第二个名单');
@@ -1134,21 +1134,7 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
   await click('[data-close-progress]');
   await click('[data-close-dialog]');
   await mutate(()=>click('#archive-only'));
-  const dateForShare=(await current()).day.serviceDate;
-  await mutate(()=>click('#share-html'));
-  await until(async()=>{try{return (await readFile(join(directory,'downloads',`登机口班表-${dateForShare}.html`),'utf8')).includes('<table');}catch{return false;}},'HTML班表导出');
-  const exportedHtml=await readFile(join(directory,'downloads',`登机口班表-${dateForShare}.html`),'utf8');
-  const shareFlights=(await current()).schedule.flights;
-  for(const f of shareFlights) assert.ok(exportedHtml.includes(`${f.windowStart}–${f.windowEnd}`),'HTML保留航班时间');
-  await evaluate("window.__pngLabels=[];window.__originalFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(...args){window.__pngLabels.push(args.slice(0,3));return window.__originalFillText.apply(this,args)}");
-  await mutate(()=>click('#share-png'));
-  await until(async()=>{try{return (await readFile(join(directory,'downloads',`登机口班表-${dateForShare}.png`))).subarray(1,4).toString()==='PNG';}catch{return false;}},'PNG班表导出');
-  const pngLabels=await evaluate('window.__pngLabels');
-  for(const f of shareFlights){
-    const number=pngLabels.find(l=>l[0]===f.flightNo),time=pngLabels.find(l=>l[0]===`${f.windowStart}–${f.windowEnd}`);
-    assert.ok(number && time && number[1]===time[1] && number[2]<time[2],'PNG航班号与时间分两行绘制');
-  }
-  await evaluate('CanvasRenderingContext2D.prototype.fillText=window.__originalFillText');
+  assert.equal(await evaluate("document.querySelectorAll('#share-html,#share-png').length"),0);
   for(const view of ['config','flights','schedule','rules','statistics','history']){
     await click(`[data-view="${view}"]`);
     const shot=await call('Page.captureScreenshot',{format:'png'});await writeFile(join(temporaryRoot,`parity-final-${view}.png`),Buffer.from(shot.data,'base64'));
@@ -1334,11 +1320,13 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     assert.equal(await evaluate('document.querySelectorAll(".nav-item[data-view]").length'),6);
     const initial=await state(),oldPlans=structuredClone(initial.plans);
     const pool=initial.people.filter(p=>p.active&&!p.teamLeader&&(p.status??'正常')==='正常').slice(0,4);assert.equal(pool.length,4);
+    await click('[data-view="config"]');
+    for(const field of ['dutyQualified','standbyQualified'])for(const person of pool)await mutate(()=>value(`[data-person-qualification="${field}"][data-person-id="${person.id}"]`,true,true));
+    await click('[data-view="statistics"]');await waitElement('#duty-anchor');
     await value('#duty-anchor','2026-08-02');
-    for(const key of ['dutyMemberIds','standbyMemberIds'])for(const person of pool)await value(`[data-duty-qualification="${key}"][value="${person.id}"]`,true,true);
-    assert.equal((await state()).revision,initial.revision,'资格修改未保存前不写库');
+    const qualificationRevision=(await state()).revision;
     await click('[data-view="history"]',false);await click('#leave-stay');
-    assert.equal(await evaluate('document.querySelectorAll("[data-duty-qualification]:checked").length'),8,'继续编辑保留选择');
+    assert.equal((await state()).revision,qualificationRevision,'轮换草稿不提前保存');
     await mutate(()=>click('#save-duty-settings'));
     assert.deepEqual(withoutConfigurationStatus((await state()).plans),withoutConfigurationStatus(oldPlans),'轮值不追改航班草稿及正式历史');
     await value('#duty-month','2026-08');await waitElement('[data-duty-date="2026-08-02"]');
@@ -1346,10 +1334,10 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     await evaluate('document.querySelector("#duty-general-details > summary").click()');
     assert.equal(await evaluate('getComputedStyle(document.querySelector(".duty-roster-fairness-table td")).fontSize'),'11px','人员次数表使用值机紧凑字号');
     assert.equal(report.rows.length,15);assert.equal(report.dutyDifference,1);assert.ok(report.standbyDifference<=1);
-    const row=report.rows[0];await mutate(()=>value('[data-duty-date="2026-08-02"][data-duty-slot="duty"]',row.standbyMemberIds[0]));
+    const row=report.rows[0];await mutate(()=>value('[data-duty-date="2026-08-02"][data-duty-slot="duty-0"]',row.standbyMemberIds[0]));
     await waitElement('[data-reset-duty="2026-08-02"]:not([disabled])');
     assert.equal(await evaluate('document.querySelector("#duty-general-details").open'),true,'手动换人后保留展开状态');
-    assert.equal((await(await fetch(`${baseUrl}/api/duty-statistics?month=2026-08`)).json()).rows[0].standbyMemberIds[0],row.dutyMemberId,'同排换人');
+    assert.equal((await(await fetch(`${baseUrl}/api/duty-statistics?month=2026-08`)).json()).rows[0].standbyMemberIds[0],row.dutyMemberIds[0],'同排换人');
     const content=Buffer.from(await(await fetch(`${baseUrl}/api/workspace/duty-roster/export?month=2026-08`)).arrayBuffer());
     const upload=()=>evaluate(`(() => {const el=document.querySelector('#import-duty-roster');const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(atob(${JSON.stringify(content.toString('base64'))}),c=>c.charCodeAt(0))],'轮值.xlsx'));el.files=dt.files;el.dispatchEvent(new Event('change'));})()`);
     await value('#duty-anchor','2026-08-02');
@@ -1357,14 +1345,16 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     await waitElement('[data-confirm-duty-import]');
     const revision=(await state()).revision;await click('[data-cancel-duty-import]');assert.equal((await state()).revision,revision,'取消导入不写库');
     await upload();await waitElement('[data-confirm-duty-import]');await mutate(()=>click('[data-confirm-duty-import]'));
-    const qualification=`[data-duty-qualification="dutyMemberIds"][value="${pool[0].id}"]`;
-    await value(qualification,false,true);await upload();await waitElement('#leave-save');await mutate(()=>click('#leave-save'));
+    const qualification=`[data-person-qualification="dutyQualified"][data-person-id="${pool[0].id}"]`;
+    await click('[data-view="config"]');await mutate(()=>value(qualification,false,true));
+    await click('[data-view="statistics"]');await waitElement('#import-duty-roster');await upload();
     await waitElement('[data-duty-import-error]');await waitElement('#import-duty-roster');
     assert.match(await evaluate('document.querySelector("[data-duty-import-error]").textContent'),/无对应资质/,'预览错误不被同时读取的月表清掉');
-    await value(qualification,true,true);await mutate(()=>click('#save-duty-settings'));
+    await click('[data-view="config"]');await mutate(()=>value(qualification,true,true));
+    await click('[data-view="statistics"]');
     await waitElement('#rebalance-duty-month');await mutate(()=>click('#rebalance-duty-month'));await waitElement('[data-duty-slot]');
     assert.equal((await state()).dutyRoster.overrides.length,0,'重新均衡只清本月人工安排');
-    await value('[data-duty-date="2026-08-02"][data-duty-slot="duty"]','');
+    await value('[data-duty-date="2026-08-02"][data-duty-slot="duty-0"]','');
     await until(()=>evaluate('!!document.querySelector(".duty-vacancy")'),'空缺有文字和颜色');
     await mutate(()=>click('[data-reset-duty="2026-08-02"]'));
     const shot=await call('Page.captureScreenshot',{format:'png'});await writeFile(join(temporaryRoot,'duty-statistics-desktop.png'),Buffer.from(shot.data,'base64'));
@@ -1461,15 +1451,11 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     }
     await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
   });
-  await t.test('资质全选独立草稿；旧半休迁移、取消重排、新日清空与规则保存', async()=>{
-    await click('[data-view="statistics"]');await waitElement('#save-duty-settings');
-    const revision=(await state()).revision;
-    await click('[data-duty-select-all="dutyMemberIds"]');
-    assert.ok(await evaluate('[...document.querySelectorAll("[data-duty-qualification=dutyMemberIds]")].every(i=>i.checked)'));
-    await click('[data-duty-clear-all="standbyMemberIds"]');
-    assert.ok(await evaluate('[...document.querySelectorAll("[data-duty-qualification=standbyMemberIds]")].every(i=>!i.checked)'));
-    assert.equal((await state()).revision,revision,'全选不提前保存');
-    await click('[data-duty-select-all="standbyMemberIds"]');await mutate(()=>click('#save-duty-settings'));
+  await t.test('人员表资质即改即存；旧半休迁移、取消重排、新日清空与规则保存', async()=>{
+    await click('[data-view="config"]');await waitElement('[data-person-qualification]');
+    for(const person of (await state()).people)for(const field of ['dutyQualified','standbyQualified']){
+      await mutate(()=>value(`[data-person-qualification="${field}"][data-person-id="${person.id}"]`,true,true));
+    }
     const roster=(await state()).dutyRoster;
     assert.equal(roster.dutyMemberIds.length,roster.standbyMemberIds.length);
     assert.ok(roster.dutyMemberIds.length>=2);
@@ -1597,13 +1583,7 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     assert.ok((await current()).valid);
     assert.deepEqual((await current()).day.memberAvailability.filter(a=>['甲','乙'].includes(a.memberName)).map(a=>a.workFlightNos),[['F1'],['F0']]);
     assert.match(await evaluate('document.querySelector(".half-rest-summary").textContent'),/甲（勾选航班：F1）.*乙（勾选航班：F0）/);
-    await click('#share-html');
-    const exported=await until(async()=>{try{return await readFile(join(directory,'downloads','登机口班表-2043-02-02.html'),'utf8');}catch{return false;}},'允许航班HTML下载');
-    assert.match(exported,/甲（勾选航班：F1）.*乙（勾选航班：F0）/);
-    await evaluate('window.__restImageTexts=[];const original=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){window.__restImageTexts.push(String(text));return original.call(this,text,...args)}');
-    await click('#share-png');
-    await until(async()=>{try{return (await readFile(join(directory,'downloads','登机口班表-2043-02-02.png'))).subarray(1,4).toString()==='PNG';}catch{return false;}},'允许航班图片下载');
-    assert.match(await evaluate('window.__restImageTexts.join("")'),/甲（勾选航班：F1）.*乙（勾选航班：F0）/);
+    assert.equal(await evaluate("document.querySelectorAll('#share-html,#share-png').length"),0);
     await reloadPage();await click('#configure-half-rest');
     assert.equal(await evaluate('document.querySelector("[data-work-flight-person=甲][data-work-flight-no=F1]").checked'),true);
     await mutate(()=>click('#confirm-prepare'));assert.ok((await current()).valid);
@@ -1730,7 +1710,7 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     assert.ok(await evaluate('!!document.querySelector("td[data-cell-id=c1] .cell-warning")'));
     assert.equal(await evaluate('document.querySelector("td[data-cell-id=c0]").classList.contains("schedule-cell-conflict")'),false);
   });
-  await t.test('带问题归档：空缺资质报警保留，Excel/HTML/图片可导出，连续后天和历史保持', async()=>{
+  await t.test('带问题归档：空缺资质报警保留，Excel可导出，连续后天和历史保持', async()=>{
     const config=JSON.parse(execFileSync(python,['-B','-c','import json;from tests.test_balance_workflow import small_configuration;print(json.dumps(small_configuration(None)))'],{cwd:repo,windowsHide:true,encoding:'utf8'}));
     config.day.serviceDate='2047-02-02';
     config.day.memberConfigs.find(m=>m.memberName==='乙').eligibleRoleNames=[];
@@ -1739,25 +1719,14 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     pid=(await command('import-complete-configuration',config)).selectedPlanId;
     await command('edit-cell',{cellId:'c0',text:'乙'});
     await reloadPage();await click('[data-view="schedule"]');
-    for(const selector of ['#archive-next','#archive-only','#export-formal','#share-html','#share-png'])assert.equal(await evaluate(`document.querySelector('${selector}').disabled`),false,selector);
+    for(const selector of ['#archive-next','#archive-only','#export-formal'])assert.equal(await evaluate(`document.querySelector('${selector}').disabled`),false,selector);
     await mutate(()=>click('#export-formal'));
     const excelPath=join(directory,'downloads','登机口正式班表-2047-02-02.xlsx');
     await until(async()=>{try{return (await readFile(excelPath)).length>1000;}catch{return false;}},'带问题Excel下载');
     execFileSync(python,['-B','-c','from openpyxl import load_workbook;import sys;b=load_workbook(sys.argv[1]);assert "排班问题" in b.sheetnames;v=str(list(b.worksheets[0].values));assert "乙" in v and "待安排" in v;issues=str(list(b["排班问题"].values));assert "ineligible" in issues and "coverage_shortfall" in issues;b.close()',excelPath],{cwd:repo,windowsHide:true});
     const formal=(await current()).adopted;
     assert.equal((await current()).valid,false);
-    await mutate(()=>click('#share-html'));
-    const htmlPath=join(directory,'downloads','登机口班表-2047-02-02.html');
-    const html=await until(async()=>{try{return await readFile(htmlPath,'utf8');}catch{return false;}},'带问题HTML下载');
-    assert.match(html,/排班问题.*原安排保留/);assert.match(html,/乙/);assert.match(html,/待安排/);assert.match(html,/资质|资格/);
-    await evaluate('window.__pngTexts=[];window.__originalFillText=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){window.__pngTexts.push(text);return window.__originalFillText.call(this,text,...args)}');
-    await mutate(()=>click('#share-png'));
-    const png=await until(async()=>{try{return await readFile(join(directory,'downloads','登机口班表-2047-02-02.png'));}catch{return false;}},'带问题图片下载');
-    assert.equal(png.subarray(1,4).toString(),'PNG');
-    assert.match(await evaluate('window.__pngTexts.join(" ")'),/排班问题.*原安排保留/,'图片实际绘制问题附注');
-    assert.match(await evaluate('window.__pngTexts.join(" ")'),/乙/);
-    await evaluate('CanvasRenderingContext2D.prototype.fillText=window.__originalFillText');
-    await writeFile(join(temporaryRoot,'warning-archive-export.png'),png);
+    assert.equal(await evaluate("document.querySelectorAll('#share-html,#share-png').length"),0);
     await click('[data-view="history"]');
     assert.match(await evaluate('document.querySelector(".history-day-list").textContent'),/带问题归档/);
     assert.ok(await evaluate('document.querySelectorAll(".history-matrix .schedule-cell-conflict").length>0'));
@@ -1960,7 +1929,7 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     const people=Object.fromEntries((await state()).people.map(p=>[p.name,p.id]));
     const overview=()=>evaluate(`Object.fromEntries([...document.querySelectorAll('#people-overview tbody tr')].map(row=>[row.querySelector('button').textContent,[Number(row.cells[1].textContent),row.cells[2].textContent]]))`);
     assert.deepEqual(await overview(),{'甲':[1,'F0'],'乙':[1,'F1']});
-    assert.equal(await evaluate('document.querySelectorAll(".flight-role .cell-clear-button").length>0'),true);
+    assert.equal(await evaluate('document.querySelectorAll(".wb-matrix td .cell-clear-button").length>0'),true);
     const roleButton='td[data-cell-id="c0"]';
     const clear='[data-clear-position=\'["c0"]\']';
     await mutate(()=>drag(`td[data-cell-id="c0"] [data-drag-member="${people['甲']}"]`,`td[data-cell-id="c1"] [data-drag-member="${people['乙']}"]`));
@@ -1971,7 +1940,7 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     await mutate(()=>click('#undo-move'));
     assert.deepEqual(await overview(),{'甲':[1,'F1'],'乙':[1,'F0']});
     await mutate(()=>click(clear));
-    await evaluate(`document.querySelector(${JSON.stringify(roleButton)}).previousElementSibling.querySelector('.schedule-position-button').click()`);
+    await evaluate(`document.querySelector(${JSON.stringify(roleButton)}).querySelector('[data-pick-cell]').click()`);
     await waitElement('#schedule-candidate-menu .candidate-list > [data-candidate-id]');
     assert.equal(await evaluate('document.querySelector(".candidate-heading strong").textContent'),'可用人员');
     assert.equal(await evaluate('document.querySelectorAll(".candidate-options > .candidate-list small").length'),0);
@@ -1995,10 +1964,7 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     }
     await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
     assert.deepEqual((await current()).adopted,formal);
-    const previousExports=new Set(await readdir(join(directory,'downloads')).catch(()=>[]));
-    await click('#share-html');
-    const exportFile=await until(async()=>{const names=await readdir(join(directory,'downloads')).catch(()=>[]);return names.find(name=>name.endsWith('.html')&&!previousExports.has(name));},'导出班表HTML');
-    assert.match(await readFile(join(directory,'downloads',exportFile),'utf8'),/接机1/,'岗位成为选人按钮后，导出仍须保留岗位文字');
+    assert.equal(await evaluate("document.querySelectorAll('#share-html,#share-png').length"),0);
   });
   await t.test('同日重排：默认最新轮换，明确当天例外、取消及失败重试',async()=>{
     const empty={formatVersion:2,state:{stateVersion:2,timeVersion:2,revision:0,people:[],plans:{},selectedPlanId:null,migrationReport:[]}};

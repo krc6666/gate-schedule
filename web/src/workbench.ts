@@ -4,11 +4,12 @@ import { relaxedSummaryHtml, bindRelaxedRules, bindRelaxedStatistics } from "./r
 import { WorkbenchEdits } from "./workbench-edits";
 import { halfRestSelector, bindHalfRest, syncHalfRest, halfRestDescription, setHalfRest, bindWorkFlights, workFlightSelector } from "./half-rest";
 import { statisticsPage, bindDutyStatistics } from "./duty-statistics";
+import { bindDutySummary } from "./duty-summary";
 import { bindRulesSearch } from "./rules-view";
 import "./workbench.css";
 import { runSchedule } from "./schedule-run";
 import { supportModeSetting } from './support-mode';
-import { flightGrid, flightHeader, shareSheet, sharedBaggageGroups } from "./schedule-layout";
+import { flightGrid, flightHeader, sharedBaggageGroups } from "./schedule-layout";
 import { bindTemplateConfig, templateForm, flightLibraryHtml } from "./template-config";
 import { bindWorkRules } from "./work-rules";
 import { bindHandoffPreferences } from "./handoff-preferences";
@@ -40,12 +41,13 @@ const relaxedSelection = { month: "", query: "", expanded: new Set<string>(), sc
 let disposeRelaxedStatistics = () => {};
 const dutySelection = { month: "" };
 let disposeDutyStatistics = () => {};
+let disposeDutySummary = () => {};
 let rulesQuery = "";
 const edits = new WorkbenchEdits({
   context: () => ({ state, plan: plan() }),
   execute: run,
   validate: validateRuleInputs,
-  confirmDayChange: () => confirm("修改当天资料会清除当前草稿分配与预览，已采用结果保留。确定保存？"),
+  confirmDayChange: () => confirm("修改当天资料会清除当前班表人员安排，已采用结果保留。确定保存？"),
   saveCells: flushCells,
   reportError: text => { message=text; dialogError=text; warningMessage=true; render(); },
   changed: () => { dialogError = ""; render(); },
@@ -142,6 +144,17 @@ function markBusy(): void {
   if (busy) root.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>("button, input, select").forEach(b => { b.disabled = true; });
   if (busy) root.querySelectorAll<HTMLElement>("[contenteditable=true]").forEach(el => el.contentEditable = "false");
   if (manualMoves.pending) root.querySelectorAll<HTMLButtonElement>('[data-palette-member][draggable="true"]').forEach(el => { el.disabled = false; });
+  const access = cloudBridge.access;
+  if (access && !access.admin) {
+    root.querySelectorAll<HTMLOptionElement>('#active-group option').forEach(option => {
+      if (!access.groups.includes(option.value as 'A' | 'B')) option.remove();
+    });
+    root.querySelectorAll<HTMLButtonElement>('#new-flight-template,[data-edit-template],#save-weekly-flights,#remove-weekly-flights').forEach(button => {
+      button.disabled = true; button.title = '共用航班模板和每周预设由管理员维护；本组当天航班仍可调整。';
+    });
+    const note = root.querySelector('#flight-library .section-note');
+    if (note) note.textContent = '共用航班号、保障窗口及每周预设由管理员维护。本组岗位需求、人员和当天安排仍可修改。';
+  }
 }
 async function canLeave(): Promise<boolean> {
   return edits.beforeContinue();
@@ -185,7 +198,7 @@ async function run(action: string, payload: unknown = {}, id = plan()?.id ?? nul
     message = action === "import-qualifications" ? "人员与资质已补充；原有资格、当天计划和正式结果保留。新计划会沿用，已有计划如需更新请载入最新人员。" : ["save-role-timings", "save-role", "save-roles", "save-person", "save-config", "save-flight-template", "copy-flight-roles"].includes(action) ? "配置已保存；已有当天资料和正式结果保持。" : plan()?.message ?? "已保存";
     if (effect.closeDialog) dialog = null;
     if (action === "save-rules") {
-      message = "配置已保存；长期规则在重新排班后生效，原正式班表保留。";
+      message = "配置已保存；长期规则在重新排班后生效，归档记录保留。";
     }
     if (action === 'set-support-mode') message = `支援模式已${state.supportMode ? '开启' : '关闭'}；重新排班后生效，当前班表和岗位勾选保留。`;
     if (action === "save-duty-settings") message = "轮值配置已保存，并随完整Excel和备份迁移。";
@@ -196,6 +209,7 @@ async function run(action: string, payload: unknown = {}, id = plan()?.id ?? nul
     if (action === "adjust-priority-count") message = "累计次数已修正，原历史保留；下次重新排班使用最新次数。";
     if (action === "save-handoff-preferences") message = "接续兼职设置已保存，重新排班后生效；当前安排保留。";
     if (["save-flight-template", "add-template-role", "copy-flight-roles"].includes(action)) message = "航班岗位配置已保存，新一天自动沿用。本日需点“重新排班 → 载入最新岗位配置”再确认；原班表保留。新岗位请设置人数、工作环节及资质。";
+    if (["create-flight-template", "edit-flight-template"].includes(action)) message = "航班模板已保存，航班计划可勾选使用。星期预设及长期设置已同步；已有当天计划和正式历史保留原记录。";
     if (action === "save-display-preferences") message = "表格设置已保存，并随完整配置导出。";
     if (action === "edit-cell" && dialog?.kind === "assignment") dialog.fields = {};
     if (effect.schedule) { section = "schedule"; viewingFormal = false; }
@@ -213,12 +227,10 @@ async function run(action: string, payload: unknown = {}, id = plan()?.id ?? nul
 }
 function status(p: Plan): string {
   if (manualMoves.pending) return "手动调整 · 保存与提示更新中";
-  if (p.preparationNotice) return "草稿已保存 · 待选择当天人员";
+  if (p.preparationNotice) return "当前班表已保存 · 待选择当天人员";
   if (edits.cells.size) return "姓名待保存";
-  if (!p.valid) return `草稿已保存 · ${p.issues.length}项待处理`;
-  const same = p.adopted && p.adopted.inputRevision === p.inputRevision &&
-    JSON.stringify([...p.adopted.assignments].sort((a,b)=>(a.taskId+a.memberId).localeCompare(b.taskId+b.memberId))) === JSON.stringify([...p.draft].sort((a,b)=>(a.taskId+a.memberId).localeCompare(b.taskId+b.memberId)));
-  return same ? "已采用正式结果" : p.adopted ? "草稿已修改 · 可继续归档" : "排班已生成 · 可继续归档";
+  if (!p.valid) return `当前班表已保存 · ${p.issues.length}项待处理`;
+  return "当前班表已保存 · 可归档";
 }
 function render(): void {
   if (!cloudBridge.active) return;
@@ -233,6 +245,7 @@ function render(): void {
   disposeRoleStatistics();
   disposeRelaxedStatistics();
   disposeDutyStatistics();
+  disposeDutySummary();
   const openDetails = new Map(previousSection === section ? [...root.querySelectorAll<HTMLDetailsElement>(".view-root details")].map((d,i) => [d.id || String(i), d.open] as const) : []);
   previousSection = section;
   const p = plan();
@@ -240,7 +253,7 @@ function render(): void {
   const noticeTag = section === "schedule" ? "div" : "details";
   const noticeHeadingTag = section === "schedule" ? "div" : "summary";
   const notice = state.trialInfo ? `<aside id="trial-notice" class="trial-notice"><${noticeTag}><${noticeHeadingTag}><strong>${html(state.trialInfo.label)}</strong><span>出勤、人数和时段含试用假设${section === "schedule" ? "" : " · 查看说明"}</span></${noticeHeadingTag}><p>航班和人员取自历史资料；出勤、岗位人数及时段含试用假设。可直接自动排班或手动调整。</p><p>${html(state.trialInfo.source)}</p>${plan()?.day.roleConfigs.some(r=>r.workMode && r.workMode!=="timed") ? "<p>当前按环节安排：旧试用的20/25分钟不用于环节岗位计算，以当前岗位性质和航班衔接为准。</p>" : ""}<ul>${state.trialInfo.assumptions.map(item => `<li>${html(item)}</li>`).join("")}</ul></${noticeTag}></aside>` : "";
-  const body = section === "config" ? configPage(state, edits.day, edits.dayDirty, edits.roleTimings) : section === "flights" ? (weeklyFlightsHtml(state, edits.day, selectedDate) + flightLibraryHtml(state) + `<details id="day-preparation-details" class="workspace-section"><summary>当天航班与人员 · 临时调整</summary>${flightsPage(p, edits.day, selectedDate, edits.dayDirty,state.people)}</details>`) : section === "rules" ? rulesPage({ ...state, dedicatedSupportThreshold: edits.settings.dedicatedSupportThreshold ?? state.dedicatedSupportThreshold, workRules: edits.settings.workRules ?? state.workRules, configuration: edits.settings.configuration ?? state.configuration, balanceSettings: edits.settings.balanceSettings ?? state.balanceSettings, teamLeaderSettings: edits.settings.teamLeaderSettings ?? state.teamLeaderSettings, halfRestSettings: edits.settings.halfRestSettings ?? state.halfRestSettings, relaxedShiftSettings: edits.settings.relaxedShiftSettings ?? state.relaxedShiftSettings, handoffPreferences: edits.settings.handoffPreferences ?? state.handoffPreferences }, p, edits.day) : section === "statistics" ? statisticsPage(state,edits.settings.dutyRoster??null,selectedDate) : section === "history" ? historyPage(state) : scheduleHtml(p);
+  const body = section === "config" ? configPage(state, edits.day, edits.dayDirty, edits.roleTimings) : section === "flights" ? (weeklyFlightsHtml(state, edits.day, selectedDate) + flightLibraryHtml(state) + `<details id="day-preparation-details" class="workspace-section"><summary>当天航班与人员 · 临时调整</summary>${flightsPage(p, edits.day, selectedDate, edits.dayDirty,state.people)}</details>`) : section === "rules" ? rulesPage({ ...state, dailyRoleLimits: edits.settings.dailyRoleLimits ?? state.dailyRoleLimits, dedicatedSupportThreshold: edits.settings.dedicatedSupportThreshold ?? state.dedicatedSupportThreshold, workRules: edits.settings.workRules ?? state.workRules, configuration: edits.settings.configuration ?? state.configuration, balanceSettings: edits.settings.balanceSettings ?? state.balanceSettings, teamLeaderSettings: edits.settings.teamLeaderSettings ?? state.teamLeaderSettings, halfRestSettings: edits.settings.halfRestSettings ?? state.halfRestSettings, relaxedShiftSettings: edits.settings.relaxedShiftSettings ?? state.relaxedShiftSettings, handoffPreferences: edits.settings.handoffPreferences ?? state.handoffPreferences }, p, edits.day) : section === "statistics" ? statisticsPage(state,edits.settings.dutyRoster??null,selectedDate) : section === "history" ? historyPage(state) : scheduleHtml(p);
   root.innerHTML = `<header class="app-header"><div class="app-header-inner"><div class="brand-mark">${icon("calendar")}</div><div class="brand-copy"><h1>自动排班</h1><div>${cloudBridge.workspace ? "\u767b\u673a\u53e3\u4fdd\u969c \u00b7 \u4e91\u7aef\u5de5\u4f5c\u533a" : document.documentElement.dataset.gateLocal === "true" ? "本机保存 · 换设备请导出" : "登机口保障 · 本地工作台"}</div></div><div class="group-switcher" role="group" aria-label="排班组"><label for="active-group">当前组</label><select id="active-group" aria-label="当前组"><option value="A" ${activeGroup === "A" ? "selected" : ""}>A 组</option><option value="B" ${activeGroup === "B" ? "selected" : ""}>B 组</option></select></div><label class="date-control">${icon("calendar")}<input id="service-date" type="date" value="${html(selectedDate)}" aria-label="排班日期" /></label><span class="save-state">${busy ? "正在保存…" : hasUnsaved() ? "有未保存修改" : "✓ 已保存"}</span></div></header>
   <div class="app-layout"><nav class="app-nav" aria-label="主要导航">${navigation.map(n => `<button class="nav-item ${section === n.id ? "active" : ""}" data-view="${n.id}" ${section === n.id ? 'aria-current="page"' : ""}>${icon(n.icon)}<span>${n.title}</span></button>`).join("")}<div class="nav-spacer"></div><label class="nav-item nav-data-action">${icon("upload")}<span>导入数据</span><input id="restore-workspace" type="file" accept=".xlsx,.json" hidden /></label><button id="export-complete-configuration" class="nav-item nav-data-action" title="导出人员、规则、航班与全部历史班表">${icon("download")}<span>导出配置</span></button></nav>
   <main class="app-main wb-main"><div class="content-head"><div><h2>${current.title}</h2><div class="text-muted">${p?.day.flights.length ?? 0} 个航班 · ${p?.day.memberAvailability.filter(a => a.participating).length ?? 0} 人出勤 · ${p?.draft.length ?? 0} 个岗位已排${edits.dayDirty ? ' · <span class="text-danger">当天资料未保存</span>' : ""}</div></div></div>${message ? `<div class="app-message ${warningMessage ? "edit-warning" : ""}" role="${warningMessage ? "alert" : "status"}">${html(message)}</div>` : ""}${notice}<div class="view-root">${body}</div></main></div>${dialog && !edits.confirming ? dialogHtml(dialog) : ""}${edits.confirming ? modal("有未保存的修改", `<p>是否先保存本次修改，再继续刚才的操作？</p>${dialogError ? `<p class="text-danger" role="alert">${html(dialogError)}</p>` : ""}`, '<button id="leave-save" class="btn btn-primary">保存并继续</button><button id="leave-discard" class="btn btn-outline-danger">放弃修改</button><button id="leave-stay" class="btn btn-outline-secondary">继续编辑</button>', null) : ""}`;
@@ -249,7 +262,10 @@ function render(): void {
   if (section === "config") bindConfig();
   if (section === "flights") bindFlights();
   if (section === "rules") bindRules();
-  if (section === "schedule") bindSchedule();
+  if (section === "schedule") {
+    disposeDutySummary = bindDutySummary(root, state, (viewingFormal ? p?.formalDay : p?.day)?.serviceDate ?? selectedDate, viewingFormal);
+    bindSchedule();
+  }
   if (section === "schedule" && manualMoves.pending) {
     const issues = root.querySelector("#schedule-issues");
     if (issues) issues.innerHTML = '<h3 class="schedule-panel-heading">人员已调整，正在保存并更新提示</h3><p>本次检查尚未完成；保存后显示最新问题和统计。</p>';
@@ -295,7 +311,7 @@ function render(): void {
   if (editToast && message && section === "schedule" && !dialog) {
     const toast = document.createElement("aside"); toast.className = `manual-feedback ${warningMessage ? "edit-warning" : ""}`;
     toast.setAttribute("role", warningMessage ? "alert" : "status");
-    toast.innerHTML = `<button aria-label="关闭操作提示">×</button><strong>${!editSaved ? "本次修改未保存" : warningMessage ? "草稿已保存，有待处理问题" : "本次操作"}</strong><p>${html(message)}</p>`;
+    toast.innerHTML = `<button aria-label="关闭操作提示">×</button><strong>${!editSaved ? "本次修改未保存" : warningMessage ? "当前班表已保存，有待处理问题" : "本次操作"}</strong><p>${html(message)}</p>`;
     toast.querySelector<HTMLButtonElement>("button")!.onclick = () => { editToast = false; toast.remove(); };
     root.append(toast);
   }
@@ -388,6 +404,10 @@ async function saveDay(): Promise<void> {
   await edits.save("day");
 }
 function bindConfig(): void {
+  root.querySelectorAll<HTMLInputElement>('[data-person-qualification]').forEach(input => input.onchange = () => {
+    const person = state.people.find(p => p.id === input.dataset.personId)!;
+    void run('save-person', { ...person, [input.dataset.personQualification!]: input.checked });
+  });
   root.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-person-field]").forEach(input => input.onchange = () => {
     const person = state.people.find(p => p.id === input.dataset.personId)!;
     const field = input.dataset.personField!;
@@ -448,13 +468,13 @@ function bindConfig(): void {
     dialog = { kind: "qualification", role, scope, selected: new Set(selected) }; render();
   });
   root.querySelector<HTMLButtonElement>("#apply-config")?.addEventListener("click", async () => {
-    if (!await canLeave() || !confirm("载入基础人数、资质与规则将重置当前草稿；已采用结果保留。继续？")) return;
+    if (!await canLeave() || !confirm("载入基础人数、资质与规则将重置当前班表；已采用结果保留。继续？")) return;
     await run("apply-config");
   });
 }
 function bindFlights(): void {
-  root.querySelector<HTMLButtonElement>("#new-flight-template")!.onclick = event => { event.preventDefault(); dialog = { kind: "template" }; render(); };
-  root.querySelectorAll<HTMLButtonElement>("[data-edit-template]").forEach(button=>button.onclick=()=>{dialog={kind:"template",flightNo:button.dataset.editTemplate!};render();});
+  root.querySelector<HTMLButtonElement>("#new-flight-template")!.onclick = async event => { event.preventDefault(); if (busy || !await canLeave()) return; dialog = { kind: "template" }; dialogError = ""; render(); };
+  root.querySelectorAll<HTMLButtonElement>("[data-edit-template]").forEach(button=>button.onclick=async()=>{const flightNo=button.dataset.editTemplate!;if(busy || !await canLeave())return;dialog={kind:"template",flightNo};dialogError="";render();});
   bindWeeklyFlights(root,state,edits.day,selectedDate,
     async (weekday,flights,remove) => { const ok=await run("save-weekly-flights",{weekday,flights,remove}); if(ok){message="每周常用航班已保存；当天班表未改变";render();}return ok; },
     flights=>{if(!edits.day){void run("new-plan",{serviceDate:selectedDate,flightNos:flights.map(f=>f.flightNo)});return;}applyWeeklyFlights(edits.day,state,flights);edits.dayDirty=true;message="已填入当天，核对航班后保存当天资料";render();});
@@ -469,7 +489,7 @@ function bindFlights(): void {
   root.querySelector<HTMLButtonElement>("#open-flight")?.addEventListener("click", () => { dialog = { kind: "flight" }; render(); });
   root.querySelectorAll<HTMLButtonElement>("[data-remove-flight]").forEach(b => b.onclick = () => { edits.day!.flights = edits.day!.flights.filter(f => f.id !== b.dataset.removeFlight); edits.day!.cells = edits.day!.cells.filter(c => c.flightId !== b.dataset.removeFlight); edits.day!.memberAvailability.forEach(a=>{if(a.workFlightNos)a.workFlightNos=a.workFlightNos.filter(n=>edits.day!.flights.some(f=>f.flightNo===n));}); edits.day!.phaseHandoffs=(edits.day!.phaseHandoffs??[]).filter(([a,c])=>a!==b.dataset.removeFlight&&c!==b.dataset.removeFlight); edits.dayDirty = true; render(); });
   root.querySelectorAll<HTMLButtonElement>("[data-config-flight]").forEach(b => b.onclick = () => { section = "config"; render(); const group = [...root.querySelectorAll<HTMLDetailsElement>(".day-flight-group")].find(g => g.querySelector("summary strong")?.textContent === edits.day?.flights.find(f => f.id === b.dataset.configFlight)?.flightNo); if (group) { group.open = true; group.scrollIntoView({ block: "start", behavior: "smooth" }); } });
-  root.querySelector<HTMLButtonElement>("#refresh-people")?.addEventListener("click", async () => { if (await canLeave() && confirm("更新当天人员及资质会清除草稿分配；正式结果保留。继续？")) await run("refresh-people"); });
+  root.querySelector<HTMLButtonElement>("#refresh-people")?.addEventListener("click", async () => { if (await canLeave() && confirm("更新当天人员及资质会清除当前班表分配；正式结果保留。继续？")) await run("refresh-people"); });
 }
 function bindRules(): void {
   bindWorkRules(root, {...state,workRules:edits.settings.workRules ?? state.workRules}, edits.day,
@@ -534,6 +554,24 @@ function bindRules(): void {
   };
   root.querySelector(".view-root")!.addEventListener("change", summaries);
   root.querySelector<HTMLButtonElement>("#save-rules")!.onclick = () => { void edits.save("rules"); };
+  root.querySelectorAll<HTMLInputElement>('[data-daily-limit-enabled], [data-daily-limit-count]').forEach(input => {
+    input.addEventListener('input', () => {
+      const roleName = input.dataset.dailyLimitEnabled ?? input.dataset.dailyLimitCount!;
+      const inputs = [...root.querySelectorAll<HTMLInputElement>('[data-daily-limit-count]')];
+      const count = inputs.find(e => e.dataset.dailyLimitCount === roleName)!;
+      const enabled = [...root.querySelectorAll<HTMLInputElement>('[data-daily-limit-enabled]')].find(e => e.dataset.dailyLimitEnabled === roleName)!.checked;
+      count.disabled = !enabled;
+      if (!enabled && (!Number.isInteger(count.valueAsNumber) || count.valueAsNumber < 1)) count.value = '1';
+      const rows = structuredClone(edits.settings.dailyRoleLimits ?? state.dailyRoleLimits ?? []);
+      const row = {roleName, enabled, maxCount: count.valueAsNumber};
+      const index = rows.findIndex(r => r.roleName === roleName);
+      if (index < 0) rows.push(row); else rows[index] = row;
+      edits.settings.dailyRoleLimits = rows;
+      const summary = root.querySelector('#daily-role-limit-rules [data-rule-summary]');
+      if (summary) summary.textContent = `已启用 ${rows.filter(r=>r.enabled).length} 个岗位 · 全天跨航班累计`;
+      updateSaveStatus();
+    });
+  });
   root.querySelector<HTMLInputElement>('#dedicated-support-threshold')!.oninput = event => {
     edits.settings.dedicatedSupportThreshold = (event.target as HTMLInputElement).valueAsNumber;
     updateSaveStatus();
@@ -584,7 +622,7 @@ function bindHistory(): void {
     if (!confirm(`确认清空 ${activeGroup} 组全部历史排班？历史次数将重新累计，当前排班、人员和配置保留，另一组不变。`)) return;
     await run('clear-history');
   };
-  root.querySelectorAll<HTMLButtonElement>("[data-open-plan]").forEach(b => b.onclick = async () => { if (!await canLeave()) return; if (await run("select-plan", {}, b.dataset.openPlan!)) { section = "schedule"; viewingFormal = false; render(); } });
+
   root.querySelectorAll<HTMLButtonElement>("[data-export-plan]").forEach(b => b.onclick = () => void exportPlan(b.dataset.exportPlan!));
 }
 async function exportPlan(id: string): Promise<void> {
@@ -599,16 +637,16 @@ function dialogHtml(d: Dialog): string {
     const hasPeople = d.day.memberAvailability.some(a=>a.participating);
     const rotation = d.rotation ?? plan()!;
     const preparationNotes = archive ? "" : `<label class="section-note"><input id="prepare-keep-day-counts" type="checkbox" ${d.requiredCounts === "day" ? "checked" : ""} />沿用当天临时人数（不使用配置页最新人数）</label><p id="prepare-count-status" class="section-note">${d.requiredCounts === "day" ? "本次使用当天已保存的人数。" : "本次使用配置页最新人数：航班人数优先，空白继承基础人数，0表示不需要；排不齐会标出缺口并提示。"}</p><label class="section-note"><input id="prepare-keep-day-config" type="checkbox" ${d.configurationSource === "day" ? "checked" : ""} />沿用当天岗位配置（保留当天时间、资质、岗位性质、走动及基础轮换）</label><p id="prepare-config-status" class="section-note">${d.configurationSource === "day" ? "本次沿用当天岗位配置。" : "本次使用配置页最新时间、资质、岗位性质、走动及基础轮换。"} 基础大件轮换${rotation.rotationEnabled ? `每 ${rotation.rotationMinutes} 分钟` : "关闭"}。固定人员、出勤、实际起降及当天独立规则保留。</p><p class="section-note">排班时读取最新保存的保岗顺序和接续兼职设置。${d.day.workRulesOverride ? "当天独立规则已开启，大件保障、禁止同人和禁止衔接按当天设置。" : "大件保障、禁止同人和禁止衔接读取最新长期规则。"}</p>`;
-    return modal(archive ? "归档并排后天 · 确认准备" : "重新排班 · 确认准备", `<label class="prepare-date">${archive ? "下一班日期" : "排班日期"}<input id="prepare-date" type="date" value="${html(d.day.serviceDate)}" ${archive ? "" : "disabled"} /></label><p class="section-note">${archive ? `选好航班、当天人员和设置后，一次生成后天班表并归档 ${html(plan()!.day.serviceDate)}。资料有缺项或暂时排不开时，仍归档原班并保留后天待处理草稿。` : "勾选需要排的航班，核对出勤，再重新计算。重新计算会更新当天结果，已归档记录保留。"}</p>${supportModeSetting(d.supportMode, "prepare-support-mode", true)}${preparationNotes}<h3>选择航班</h3><div class="button-row"><button id="prepare-all-flights">全选</button><button id="prepare-no-flights">清空</button><button id="prepare-weekly-flights">恢复该星期预设</button><button id="prepare-latest-config">载入最新岗位配置</button></div><p class="section-note">可从本地已有航班选择，时间可修改；额外选择的航班使用当天岗位设置。</p><div class="table-responsive"><table class="data-table"><thead><tr><th>排班</th><th>航班</th><th>开始</th><th>结束</th><th>落地时间</th><th>起飞时间</th></tr></thead><tbody>${d.day.flights.map(f => `<tr><td><input type="checkbox" data-prepare-flight="${html(f.id)}" ${d.selected.has(f.id) ? "checked" : ""} /></td><td>${html(f.flightNo)}</td><td><input data-prepare-window="${html(f.id)}" data-field="windowStart" value="${html(f.windowStart)}" /></td><td><input data-prepare-window="${html(f.id)}" data-field="windowEnd" value="${html(f.windowEnd)}" /></td><td><input data-prepare-window="${html(f.id)}" data-field="arrivalTime" value="${html(f.arrivalTime)}" placeholder="当天落地，可写前日" aria-label="${html(f.flightNo)} 落地时间" /></td><td><input data-prepare-window="${html(f.id)}" data-field="departureTime" value="${html(f.departureTime)}" placeholder="当天起飞，可写次日" aria-label="${html(f.flightNo)} 起飞时间" /></td></tr>`).join("")}</tbody></table></div><p class="section-note">岗位相对时间以航班表头“开始”为基准。在“配置 → 岗位工作起止时间”维护起止偏移；未设置岗位时段时，按完整航班保障窗口占用。</p><h3 id="prepare-people-heading">当天人员</h3><div class="button-row"><button id="prepare-all-people" class="btn btn-sm">全选</button><button id="prepare-no-people" class="btn btn-sm">全不选</button><button id="prepare-copy-attendance" class="btn btn-sm">沿用并确认原出勤</button></div><p class="section-note">沿用当前出勤与休假状态，有变化时再修改；确认前不会保存。无需填写到岗、离岗时间，晚到早退才设置限制。</p>${halfRestSelector(d.day,state.people,d.selected)}<div class="table-responsive"><table class="data-table"><thead><tr><th>参加</th><th>姓名</th><th>特殊时间限制（可选）</th></tr></thead><tbody>${d.day.roster.map(name => {
+    return modal(archive ? "归档并排后天 · 确认准备" : "重新排班 · 确认准备", `<label class="prepare-date">${archive ? "下一班日期" : "排班日期"}<input id="prepare-date" type="date" value="${html(d.day.serviceDate)}" ${archive ? "" : "disabled"} /></label><p class="section-note">${archive ? `选好航班、当天人员和设置后，一次生成后天班表并归档 ${html(plan()!.day.serviceDate)}。资料有缺项或暂时排不开时，仍归档原班并保留后天待处理班表。` : "勾选需要排的航班，核对出勤，再重新计算。重新计算会更新当天结果，已归档记录保留。"}</p>${supportModeSetting(d.supportMode, "prepare-support-mode", true)}${preparationNotes}<h3>选择航班</h3><div class="button-row"><button id="prepare-all-flights">全选</button><button id="prepare-no-flights">清空</button><button id="prepare-weekly-flights">恢复该星期预设</button><button id="prepare-latest-config">载入最新岗位配置</button></div><p class="section-note">可从本地已有航班选择，时间可修改；额外选择的航班使用当天岗位设置。</p><div class="table-responsive"><table class="data-table"><thead><tr><th>排班</th><th>航班</th><th>开始</th><th>结束</th><th>落地时间</th><th>起飞时间</th></tr></thead><tbody>${d.day.flights.map(f => `<tr><td><input type="checkbox" data-prepare-flight="${html(f.id)}" ${d.selected.has(f.id) ? "checked" : ""} /></td><td>${html(f.flightNo)}</td><td><input data-prepare-window="${html(f.id)}" data-field="windowStart" value="${html(f.windowStart)}" /></td><td><input data-prepare-window="${html(f.id)}" data-field="windowEnd" value="${html(f.windowEnd)}" /></td><td><input data-prepare-window="${html(f.id)}" data-field="arrivalTime" value="${html(f.arrivalTime)}" placeholder="当天落地，可写前日" aria-label="${html(f.flightNo)} 落地时间" /></td><td><input data-prepare-window="${html(f.id)}" data-field="departureTime" value="${html(f.departureTime)}" placeholder="当天起飞，可写次日" aria-label="${html(f.flightNo)} 起飞时间" /></td></tr>`).join("")}</tbody></table></div><p class="section-note">岗位相对时间以航班表头“开始”为基准。在“配置 → 岗位工作起止时间”维护起止偏移；未设置岗位时段时，按完整航班保障窗口占用。</p><h3 id="prepare-people-heading">当天人员</h3><div class="button-row"><button id="prepare-all-people" class="btn btn-sm">全选</button><button id="prepare-no-people" class="btn btn-sm">全不选</button><button id="prepare-copy-attendance" class="btn btn-sm">沿用并确认原出勤</button></div><p class="section-note">沿用当前出勤与休假状态，有变化时再修改；确认前不会保存。无需填写到岗、离岗时间，晚到早退才设置限制。</p>${halfRestSelector(d.day,state.people,d.selected)}<div class="table-responsive"><table class="data-table"><thead><tr><th>参加</th><th>姓名</th><th>特殊时间限制（可选）</th></tr></thead><tbody>${d.day.roster.map(name => {
       const a = d.day.memberAvailability.find(a => a.memberName === name);
       return `<tr><td><input type="checkbox" data-prepare-person="${html(name)}" data-field="participating" ${a?.participating ? "checked" : ""} /></td><td>${html(name)}</td><td><details ${a?.availableFrom || a?.availableUntil ? "open" : ""}><summary>${a?.availableFrom || a?.availableUntil ? `${html(a?.availableFrom)}—${html(a?.availableUntil)}` : "不限时 · 设置晚到/早退"}</summary><label>到岗<input data-prepare-person="${html(name)}" data-field="availableFrom" value="${html(a?.availableFrom)}" placeholder="可选，起止一起填写" /></label><label>离岗<input data-prepare-person="${html(name)}" data-field="availableUntil" value="${html(a?.availableUntil)}" placeholder="如次日02:00" /></label><small>两项清空表示不限时；填写后按此范围检查。</small></details></td></tr>`;
-    }).join("")}</tbody></table></div><p class="section-note">跨航班接续先核对岗位起止与走动预留，再按首选、备选排序；跨日请在航班窗口明确填写。资料不完整时会在此提示，已选内容保留，可修改后直接重试。</p>${archive ? `<p id="archive-preparation-note" class="section-note">${hasPeople ? "生成后可直接调整，再点“归档并排后天”继续，无需额外点采用。" : "尚未选择后天人员，也可归档并建立待处理草稿。"}</p>` : ""}`, `<span id="prepare-selection-summary" class="prepare-selection-summary" role="status">${d.selected.size} 个航班 · ${d.day.memberAvailability.filter(a=>a.participating).length} 人上班${!hasPeople ? " · 还未选择人员" : !d.selected.size ? " · 还未选择航班" : ""}</span>${archive ? `<button id="prepare-jump-people" class="btn btn-outline-secondary" ${hasPeople ? "hidden" : ""}>去选择人员</button>` : ""}<button id="confirm-prepare" class="btn ${archive ? "btn-success" : "btn-primary"}" >${archive ? "归档并生成后天排班" : "确认并重新排班"}</button>`);
+    }).join("")}</tbody></table></div><p class="section-note">跨航班接续先核对岗位起止与走动预留，再按首选、备选排序；跨日请在航班窗口明确填写。资料不完整时会在此提示，已选内容保留，可修改后直接重试。</p>${archive ? `<p id="archive-preparation-note" class="section-note">${hasPeople ? "生成后可直接调整，再点“归档并排后天”继续，无需额外点采用。" : "尚未选择后天人员，也可归档并建立待处理班表。"}</p>` : ""}`, `<span id="prepare-selection-summary" class="prepare-selection-summary" role="status">${d.selected.size} 个航班 · ${d.day.memberAvailability.filter(a=>a.participating).length} 人上班${!hasPeople ? " · 还未选择人员" : !d.selected.size ? " · 还未选择航班" : ""}</span>${archive ? `<button id="prepare-jump-people" class="btn btn-outline-secondary" ${hasPeople ? "hidden" : ""}>去选择人员</button>` : ""}<button id="confirm-prepare" class="btn ${archive ? "btn-success" : "btn-primary"}" >${archive ? "归档并生成后天排班" : "确认并重新排班"}</button>`);
   }
   if (d.kind === "cell-settings") {
     const p = plan()!, cell = p.day.cells.find(c => c.id === d.cellId)!;
     const roleConfig=p.day.roleConfigs.find(r=>r.roleName===cell.roleName);
     const count = cell.requiredCountOverride ?? roleConfig?.requiredCount;
-    return modal(`${html(cell.flightNo)} · ${html(cell.roleName)} · 岗位资料`, `<p class="section-note">名单外手填文字仅显示和导出，不计入排班统计。需要这格作为真实岗位时请明确人数；普通岗位时段可在配置页统一维护，姓名不会自动授予资质，资料未齐可先保存草稿。</p><div class="form-grid"><label>人员姓名<input id="cell-settings-text" value="${html(edits.cells.get(cell.id) ?? [p.cellDrafts?.[cell.id], ...(p.cellNotes?.[cell.id] ?? [])].filter(Boolean).join(' / '))}" placeholder="甲 / 乙 / 临时加班" /></label><label>同时需要人数<input id="cell-settings-count" type="number" min="0" value="${count ?? ""}" /></label></div>${cell.roleName === "大件行李拦截" ? '<p class="section-note">大件按航班窗口共享轮换，轮换人选到格子详情逐段填写。</p>' : ""}`, '<button id="save-cell-settings" class="btn btn-primary">保存岗位资料</button>');
+    return modal(`${html(cell.flightNo)} · ${html(cell.roleName)} · 岗位资料`, `<p class="section-note">名单外手填文字仅显示和导出，不计入排班统计。需要这格作为真实岗位时请明确人数；普通岗位时段可在配置页统一维护，姓名不会自动授予资质，资料未齐可先保存当前班表。</p><div class="form-grid"><label>人员姓名<input id="cell-settings-text" value="${html(edits.cells.get(cell.id) ?? [p.cellDrafts?.[cell.id], ...(p.cellNotes?.[cell.id] ?? [])].filter(Boolean).join(' / '))}" placeholder="甲 / 乙 / 临时加班" /></label><label>同时需要人数<input id="cell-settings-count" type="number" min="0" value="${count ?? ""}" /></label></div>${cell.roleName === "大件行李拦截" ? '<p class="section-note">大件按航班窗口共享轮换，轮换人选到格子详情逐段填写。</p>' : ""}`, '<button id="save-cell-settings" class="btn btn-primary">保存岗位资料</button>');
   }
   if (d.kind === "move") {
     const p = plan()!, tasks = p.schedule!.tasks;
@@ -619,24 +657,24 @@ function dialogHtml(d: Dialog): string {
   if (d.kind === "assignment") {
     const p = plan()!, schedule = p.schedule!;
     const segments = d.taskIds ? [...new Map(Object.values(schedule.matrix[d.role] ?? {}).flat().filter(s => d.taskIds!.includes(s.task_id)).map(s => [s.task_id, s])).values()].sort((a,b) => a.start-b.start) : schedule.matrix[d.role]?.[d.column] ?? [];
-    return modal(`${html(d.column)} · ${html(d.role)}`, `<p class="section-note">选择后自动保存草稿，未排齐也可以关闭后继续。</p><div class="assignment-editor">${segments.map(segment => {
+    return modal(`${html(d.column)} · ${html(d.role)}`, `<p class="section-note">选择后自动保存当前班表，未排齐也可以关闭后继续。</p><div class="assignment-editor">${segments.map(segment => {
       const task = schedule.tasks.find(t => t.id === segment.task_id)!;
       const assignments = p.draft.filter(a => a.taskId === task.id);
-      return `<section class="assignment-group"><label class="task-text-label">直接输入姓名<input id="task-${html(task.id)}" data-task-text="${html(task.id)}" data-cell-id="${html(p.day.cells.find(c => c.roleName === d.role && schedule.matrix[d.role]?.[c.flightNo]?.some(s => s.task_id === task.id))?.id)}" value="${html(assignments.map(a => schedule.members.find(m => m.id === a.memberId)?.name ?? a.memberId).join(" / "))}" /></label><div class="assignment-people">${Array.from({ length: Math.max(task.requiredCount, assignments.length) }, (_, index) => `<select data-assignment-task="${html(task.id)}" data-slot="${index}" aria-label="${html(d.role)} 人员${index + 1}"><option value="">待安排</option>${schedule.members.filter(m => task.qualifiedMemberIds.includes(m.id) || assignments[index]?.memberId === m.id).map(m => `<option value="${html(m.id)}" ${assignments[index]?.memberId === m.id ? "selected" : ""} ${task.qualifiedMemberIds.includes(m.id) ? "" : "disabled"}>${html(m.name)}${task.qualifiedMemberIds.includes(m.id) ? "" : "（原草稿，资格不符）"}</option>`).join("")}</select>`).join('<span aria-hidden="true">/</span>')}</div><details id="assignment-info-${html(task.id)}" class="assignment-info"><summary>查看时段与人选</summary><p>${html(task.timingLabel ?? `${task.start}—${task.end}`)}${d.role === "大件行李拦截" ? " · 共享轮换任务，修改同步到覆盖航班" : ""}</p>${task.lockedMemberIds.length ? `<p>固定：${task.lockedMemberIds.map(id => html(schedule.members.find(m => m.id === id)?.name ?? id)).join("、")}</p>` : ""}<button data-candidates="${html(task.id)}">查看人选与原因</button></details></section>`;
-    }).join("")}</div><p class="assignment-validation ${p.valid ? "" : "text-danger"}" role="status">${p.valid ? "草稿校验通过" : `${p.issues.length}项待处理，可保留问题归档和导出`}</p><div id="candidate-result" role="status"></div>`, '<button class="btn btn-primary" data-close-dialog>完成</button>', null);
+      return `<section class="assignment-group"><label class="task-text-label">直接输入姓名<input id="task-${html(task.id)}" data-task-text="${html(task.id)}" data-cell-id="${html(p.day.cells.find(c => c.roleName === d.role && schedule.matrix[d.role]?.[c.flightNo]?.some(s => s.task_id === task.id))?.id)}" value="${html(assignments.map(a => schedule.members.find(m => m.id === a.memberId)?.name ?? a.memberId).join(" / "))}" /></label><div class="assignment-people">${Array.from({ length: Math.max(task.requiredCount, assignments.length) }, (_, index) => `<select data-assignment-task="${html(task.id)}" data-slot="${index}" aria-label="${html(d.role)} 人员${index + 1}"><option value="">待安排</option>${schedule.members.filter(m => task.qualifiedMemberIds.includes(m.id) || assignments[index]?.memberId === m.id).map(m => `<option value="${html(m.id)}" ${assignments[index]?.memberId === m.id ? "selected" : ""} ${task.qualifiedMemberIds.includes(m.id) ? "" : "disabled"}>${html(m.name)}${task.qualifiedMemberIds.includes(m.id) ? "" : "（原当前班表，资格不符）"}</option>`).join("")}</select>`).join('<span aria-hidden="true">/</span>')}</div><details id="assignment-info-${html(task.id)}" class="assignment-info"><summary>查看时段与人选</summary><p>${html(task.timingLabel ?? `${task.start}—${task.end}`)}${d.role === "大件行李拦截" ? " · 共享轮换任务，修改同步到覆盖航班" : ""}</p>${task.lockedMemberIds.length ? `<p>固定：${task.lockedMemberIds.map(id => html(schedule.members.find(m => m.id === id)?.name ?? id)).join("、")}</p>` : ""}<button data-candidates="${html(task.id)}">查看人选与原因</button></details></section>`;
+    }).join("")}</div><p class="assignment-validation ${p.valid ? "" : "text-danger"}" role="status">${p.valid ? "当前班表校验通过" : `${p.issues.length}项待处理，可保留问题归档和导出`}</p><div id="candidate-result" role="status"></div>`, '<button class="btn btn-primary" data-close-dialog>完成</button>', null);
   }
   if (d.kind === "complete-configuration") {
     const p = d.preview, day = p.payload.day;
-    return modal("导入完整Excel · 核对更新", `<div class="import-summary"><strong>${html(p.scopeLabel ?? "导入当前组配置")}</strong><span>${html(p.serviceDate)} · ${p.flightCount}航班 · ${p.peopleCount}人</span><span data-configuration-history>${p.historyPlanCount ? `携带 ${p.historyDayCount} 天 / ${p.historyPlanCount} 份历史记录；补入 ${p.newHistoryPlanCount} 份，已有 ${p.retainedHistoryPlanCount} 份保留本机版本` : "此文件未携带历史；已有历史保留"}</span><span>新增人员 ${p.newPeopleCount}</span><span>增加资质 ${p.newQualificationCount}</span><span class="text-danger">取消资质 ${p.removedQualificationCount}</span><span>接续兼职：${p.payload.handoffPreferences ? `按Excel更新（${p.payload.handoffPreferences.length}项）` : "旧文件未含此表，保留当前设置"}${p.retainedChainCount ? `；旧表未含组合模式，保留现有 ${p.retainedChainCount} 条同人多岗组合` : ""}</span><span>重点轮换与航班差距：${p.payload.balanceSettings ? "按Excel更新，保留文件内累计次数修正" : "旧文件未含此设置，保留当前规则和次数修正"}</span><span>状态与备注：${p.payload.peopleStatus ? "按Excel更新正常/病假/休假" : "旧文件未含状态列，保留当前状态"}；${p.payload.peopleRemarks ? "同步备注（空白清空）" : "保留已有备注"}</span><span>分队长：${p.payload.peopleTeamLeaders ? "按Excel人员状态表更新" : "旧文件未含此列，保留已有标记"}；${p.payload.teamLeaderSettings ? "同步最后使用和航班数豁免设置" : "旧文件未含规则，保留当前设置"}</span><span>人员状态：${p.payload.peopleActive ? "按Excel更新启停" : "保留现有启停"}</span><span>界面偏好：${p.payload.displayPreferences ? "按Excel更新布局和缩放" : "保留现有设置"}</span></div><p class="section-note">来源：${html(p.payload.source)}。确认后更新表中人员×岗位范围内的资格，0或空白取消资格；人数、性质、轮换/走动及文件包含的偏好和人员状态同步到基础配置，并更新当天输入。当天岗位、资质和设置例外仅用于当天，长期默认与当天调整均保留。其他日期和已归档班表保留。</p><p class="section-note">出勤 ${day.memberAvailability.filter(a=>a.participating).length} 人；大件轮换${p.payload.rotationEnabled ? `每${p.payload.rotationMinutes}分钟` : "关闭"}；走动 ${day.transitionMinutes} 分钟。输入资料缺项会在新草稿中标出，正式采用仍需独立校验。</p><div class="table-responsive"><table class="data-table"><thead><tr><th>岗位</th><th>人数</th><th>Excel资质人员</th></tr></thead><tbody>${day.roleNames.map(role=>`<tr><td>${html(role)}</td><td>${day.roleConfigs.find(r=>r.roleName===role)?.requiredCount ?? "未配置"}</td><td>${day.memberConfigs.filter(m=>m.eligibleRoleNames.includes(role)).map(m=>html(m.memberName)).join("、") || "无人"}</td></tr>`).join("")}</tbody></table></div><p class="section-note">取消不保存任何修改。确认后可直接到排班点“自动排班”；文件携带的每日航班、草稿和正式班表会补入“历史”，同ID保留本机版本；本机已有同日正式优先计次。历史附表请完整保留，日常修改使用可编辑维护表。</p>`, '<button id="confirm-complete-configuration" class="btn btn-primary">确认导入</button>');
+    return modal("导入完整Excel · 核对更新", `<div class="import-summary"><strong>${html(p.scopeLabel ?? "导入当前组配置")}</strong><span>${html(p.serviceDate)} · ${p.flightCount}航班 · ${p.peopleCount}人</span><span data-configuration-history>${p.historyPlanCount ? `携带 ${p.historyDayCount} 天 / ${p.historyPlanCount} 份历史记录；补入 ${p.newHistoryPlanCount} 份，已有 ${p.retainedHistoryPlanCount} 份保留本机版本` : "此文件未携带历史；已有历史保留"}</span><span>新增人员 ${p.newPeopleCount}</span><span>增加资质 ${p.newQualificationCount}</span><span class="text-danger">取消资质 ${p.removedQualificationCount}</span><span>接续兼职：${p.payload.handoffPreferences ? `按Excel更新（${p.payload.handoffPreferences.length}项）` : "旧文件未含此表，保留当前设置"}${p.retainedChainCount ? `；旧表未含组合模式，保留现有 ${p.retainedChainCount} 条同人多岗组合` : ""}</span><span>重点轮换与航班差距：${p.payload.balanceSettings ? "按Excel更新，保留文件内累计次数修正" : "旧文件未含此设置，保留当前规则和次数修正"}</span><span>状态与备注：${p.payload.peopleStatus ? "按Excel更新正常/病假/休假" : "旧文件未含状态列，保留当前状态"}；${p.payload.peopleRemarks ? "同步备注（空白清空）" : "保留已有备注"}</span><span>分队长：${p.payload.peopleTeamLeaders ? "按Excel人员状态表更新" : "旧文件未含此列，保留已有标记"}；${p.payload.teamLeaderSettings ? "同步最后使用和航班数豁免设置" : "旧文件未含规则，保留当前设置"}</span><span>人员状态：${p.payload.peopleActive ? "按Excel更新启停" : "保留现有启停"}</span><span>界面偏好：${p.payload.displayPreferences ? "按Excel更新布局和缩放" : "保留现有设置"}</span></div><p class="section-note">来源：${html(p.payload.source)}。确认后更新表中人员×岗位范围内的资格，0或空白取消资格；人数、性质、轮换/走动及文件包含的偏好和人员状态同步到基础配置，并更新当天输入。当天岗位、资质和设置例外仅用于当天，长期默认与当天调整均保留。其他日期和已归档班表保留。</p><p class="section-note">出勤 ${day.memberAvailability.filter(a=>a.participating).length} 人；大件轮换${p.payload.rotationEnabled ? `每${p.payload.rotationMinutes}分钟` : "关闭"}；走动 ${day.transitionMinutes} 分钟。输入资料缺项会在新当前班表中标出，正式采用仍需独立校验。</p><div class="table-responsive"><table class="data-table"><thead><tr><th>岗位</th><th>人数</th><th>Excel资质人员</th></tr></thead><tbody>${day.roleNames.map(role=>`<tr><td>${html(role)}</td><td>${day.roleConfigs.find(r=>r.roleName===role)?.requiredCount ?? "未配置"}</td><td>${day.memberConfigs.filter(m=>m.eligibleRoleNames.includes(role)).map(m=>html(m.memberName)).join("、") || "无人"}</td></tr>`).join("")}</tbody></table></div><p class="section-note">取消不保存任何修改。确认后可直接到排班点“自动排班”；文件携带的每日航班、当前班表和正式班表会补入“历史”，同ID保留本机版本；本机已有同日正式优先计次。历史附表请完整保留，日常修改使用可编辑维护表。</p>`, '<button id="confirm-complete-configuration" class="btn btn-primary">确认导入</button>');
   }
 
   if (d.kind === "qualification-import") {
     const p = d.preview;
-    return modal("导入人员资质 · 核对预览", `<p class="section-note">来源：${html(p.payload.source)}。历史做过仅作建议，确认后才补充到系统。</p><div class="import-summary"><span>新增人员 <strong>${p.newPeopleCount}</strong></span><span>匹配已有 <strong>${p.existingPeopleCount}</strong></span><span>新增资质 <strong>${p.newQualificationCount}</strong></span></div><p class="section-note">人员：${p.payload.people.map(html).join("、")}</p>${p.inactivePeople.length ? `<p class="wb-warning">${p.inactivePeople.map(html).join("、")} 已停用；导入后仍保持停用。</p>` : ""}<div class="table-responsive"><table class="data-table qualification-import-table"><thead><tr><th>岗位</th><th>本次补充人员</th></tr></thead><tbody>${p.payload.roles.map(r => `<tr><td>${html(r.roleName)}</td><td>${r.memberNames.map(html).join("、") || "无；原有资格保留"}</td></tr>`).join("")}</tbody></table></div><p class="section-note">需要调整请取消，在Excel改1或留空后重新导入。空白不删除已有资格；当天出勤、岗位人数、时段、草稿和正式结果保持。</p>`, '<button id="confirm-qualification-import" class="btn btn-primary">确认补充资质</button>');
+    return modal("导入人员资质 · 核对预览", `<p class="section-note">来源：${html(p.payload.source)}。历史做过仅作建议，确认后才补充到系统。</p><div class="import-summary"><span>新增人员 <strong>${p.newPeopleCount}</strong></span><span>匹配已有 <strong>${p.existingPeopleCount}</strong></span><span>新增资质 <strong>${p.newQualificationCount}</strong></span></div><p class="section-note">人员：${p.payload.people.map(html).join("、")}</p>${p.inactivePeople.length ? `<p class="wb-warning">${p.inactivePeople.map(html).join("、")} 已停用；导入后仍保持停用。</p>` : ""}<div class="table-responsive"><table class="data-table qualification-import-table"><thead><tr><th>岗位</th><th>本次补充人员</th></tr></thead><tbody>${p.payload.roles.map(r => `<tr><td>${html(r.roleName)}</td><td>${r.memberNames.map(html).join("、") || "无；原有资格保留"}</td></tr>`).join("")}</tbody></table></div><p class="section-note">需要调整请取消，在Excel改1或留空后重新导入。空白不删除已有资格；当天出勤、岗位人数、时段、当前班表和正式结果保持。</p>`, '<button id="confirm-qualification-import" class="btn btn-primary">确认补充资质</button>');
   }
   if (d.kind === "person") {
     const p = state.people.find(p => p.id === d.personId);
-    return modal(p ? "编辑人员" : "新增人员", `<form id="person-form" class="form-grid"><label>姓名<input id="person-name" required value="${html(p?.name)}" autocomplete="off" /></label><label class="switch-label"><input id="person-active" type="checkbox" ${p?.active !== false ? "checked" : ""} />启用此人员</label><label class="switch-label"><input id="person-team-leader" type="checkbox" ${p?.teamLeader ? "checked" : ""} />分队长</label><label>状态<select id="person-status">${state.personnelStatuses.map(status=>`<option value="${html(status)}" ${(p?.status ?? "正常")===status ? "selected" : ""}>${html(status)}</option>`).join("")}</select></label><label>备注<input id="person-remark" value="${html(p?.remark)}" placeholder="可选" /></label></form><p class="section-note">分队长最后安排，普通人员不足时补位；默认不参与航班数差距比较。可在规则页调整。</p><p class="section-note">资质在岗位行的“资质人员”中勾选。</p>`, '<button id="save-person" class="btn btn-primary">保存</button>');
+    return modal(p ? "编辑人员" : "新增人员", `<form id="person-form" class="form-grid"><label>姓名<input id="person-name" required value="${html(p?.name)}" autocomplete="off" /></label><label class="switch-label"><input id="person-active" type="checkbox" ${p?.active !== false ? "checked" : ""} />启用此人员</label><label class="switch-label"><input id="person-team-leader" type="checkbox" ${p?.teamLeader ? "checked" : ""} />分队长</label>${([["duty","dutyMemberIds","值班资质"],["standby","standbyMemberIds","备勤资质"]] as const).map(([field,key,title])=>`<label class="switch-label"><input id="person-${field}-qualified" type="checkbox" ${p&&state.dutyRoster[key].includes(p.id)?"checked":""} />${title}</label>`).join("")}<label>状态<select id="person-status">${state.personnelStatuses.map(status=>`<option value="${html(status)}" ${(p?.status ?? "正常")===status ? "selected" : ""}>${html(status)}</option>`).join("")}</select></label><label>备注<input id="person-remark" value="${html(p?.remark)}" placeholder="可选" /></label></form><p class="section-note">分队长最后安排，普通人员不足时补位；默认不参与航班数差距比较。可在规则页调整。</p><p class="section-note">值班、备勤资质在这里或人员表勾选，保存后可到统计页选择轮值人员。航班岗位资质仍在岗位行的“资质人员”中勾选。</p>`, '<button id="save-person" class="btn btn-primary">保存</button>');
   }
   if (d.kind === "role") return modal("批量新增岗位", '<form id="role-form" class="form-grid"><label>岗位名称（多个用逗号分隔）<input id="new-role" required /></label><label>同时需要人数<input id="new-role-count" type="number" min="0" placeholder="可暂不填写" /></label></form>', '<button id="save-role" class="btn btn-primary">保存</button>');
   if (d.kind === "flight") return modal("添加航班", '<form id="flight-form" class="form-grid"><label>航班号<input id="flight-number" required placeholder="例如 AK151" /></label><label>保障开始<input id="flight-start" required placeholder="例如 23:05" /></label><label>保障结束<input id="flight-end" required placeholder="例如 次日00:05" /></label><label>落地时间<input id="flight-arrival" placeholder="按需填写，可写前日" /></label><label>起飞时间<input id="flight-departure" placeholder="按需填写，可写次日" /></label></form><p class="section-note">填写航班整体窗口，普通岗位无需填写任务分钟；接续去向在规则页按优先顺序设置。</p>', '<button id="add-flight" class="btn btn-primary">添加</button>');
@@ -646,9 +684,10 @@ function dialogHtml(d: Dialog): string {
 }
 function bindDialog(): void {
   if (dialog?.kind === "template") {
+    const originalFlightNo = dialog.flightNo;
     root.querySelector<HTMLButtonElement>("#save-flight-template")!.onclick = () => {
       if (!root.querySelector<HTMLFormElement>("#template-form")!.reportValidity()) return;
-      void run("save-flight-template", { flightNo: root.querySelector<HTMLInputElement>("#template-number")!.value, windowStart: root.querySelector<HTMLInputElement>("#template-start")!.value, windowEnd: root.querySelector<HTMLInputElement>("#template-end")!.value });
+      void run(originalFlightNo ? "edit-flight-template" : "create-flight-template", { ...(originalFlightNo ? { originalFlightNo } : {}), flightNo: root.querySelector<HTMLInputElement>("#template-number")!.value, windowStart: root.querySelector<HTMLInputElement>("#template-start")!.value, windowEnd: root.querySelector<HTMLInputElement>("#template-end")!.value });
     };
   }
   if (dialog?.kind === "copy-template") {
@@ -676,7 +715,7 @@ function bindDialog(): void {
       if(d.mode!=="archive")return;
       root.querySelector<HTMLButtonElement>("#confirm-prepare")!.disabled=false;
       root.querySelector<HTMLButtonElement>("#prepare-jump-people")!.hidden=!!count;
-      root.querySelector("#archive-preparation-note")!.textContent=count ? "生成后可直接调整，再点“归档并排后天”继续，无需额外点采用。" : "尚未选择后天人员，也可归档并建立待处理草稿。";
+      root.querySelector("#archive-preparation-note")!.textContent=count ? "生成后可直接调整，再点“归档并排后天”继续，无需额外点采用。" : "尚未选择后天人员，也可归档并建立待处理班表。";
     };
     root.querySelector<HTMLButtonElement>("#prepare-jump-people")?.addEventListener("click",()=>{
       root.querySelector("#prepare-people-heading")!.scrollIntoView({block:"start"});
@@ -786,7 +825,7 @@ function bindDialog(): void {
   if (dialog!.kind === "person") root.querySelector<HTMLButtonElement>("#save-person")!.onclick = () => {
     if (!root.querySelector<HTMLFormElement>("#person-form")!.reportValidity()) return;
     const d = dialog as Extract<Dialog, { kind: "person" }>;
-    void run("save-person", { id: d.personId, name: root.querySelector<HTMLInputElement>("#person-name")!.value, active: root.querySelector<HTMLInputElement>("#person-active")!.checked, teamLeader: root.querySelector<HTMLInputElement>("#person-team-leader")!.checked, status: root.querySelector<HTMLSelectElement>("#person-status")!.value, remark: root.querySelector<HTMLInputElement>("#person-remark")!.value });
+    void run("save-person", { id: d.personId, name: root.querySelector<HTMLInputElement>("#person-name")!.value, active: root.querySelector<HTMLInputElement>("#person-active")!.checked, teamLeader: root.querySelector<HTMLInputElement>("#person-team-leader")!.checked, dutyQualified: root.querySelector<HTMLInputElement>("#person-duty-qualified")!.checked, standbyQualified: root.querySelector<HTMLInputElement>("#person-standby-qualified")!.checked, status: root.querySelector<HTMLSelectElement>("#person-status")!.value, remark: root.querySelector<HTMLInputElement>("#person-remark")!.value });
   };
   if (dialog!.kind === "role") root.querySelector<HTMLButtonElement>("#save-role")!.onclick = () => {
     if (!root.querySelector<HTMLFormElement>("#role-form")!.reportValidity()) return;
@@ -800,7 +839,7 @@ function bindDialog(): void {
     const f: Flight = { id: crypto.randomUUID(), flightNo, windowStart: root.querySelector<HTMLInputElement>("#flight-start")!.value, windowEnd: root.querySelector<HTMLInputElement>("#flight-end")!.value, arrivalTime: root.querySelector<HTMLInputElement>("#flight-arrival")!.value || null, departureTime: root.querySelector<HTMLInputElement>("#flight-departure")!.value || null };
     edits.day!.flights.push(f); edits.day!.cells.push(...edits.day!.roleNames.map(r => newCell(f, r))); edits.dayDirty = true; close();
   };
-  for (const [formId, buttonId] of [["person-form", "save-person"], ["role-form", "save-role"], ["flight-form", "add-flight"]]) root.querySelector<HTMLFormElement>(`#${formId}`)?.addEventListener("submit", event => { event.preventDefault(); root.querySelector<HTMLButtonElement>(`#${buttonId}`)?.click(); });
+  for (const [formId, buttonId] of [["template-form", "save-flight-template"], ["person-form", "save-person"], ["role-form", "save-role"], ["flight-form", "add-flight"]]) root.querySelector<HTMLFormElement>(`#${formId}`)?.addEventListener("submit", event => { event.preventDefault(); root.querySelector<HTMLButtonElement>(`#${buttonId}`)?.click(); });
   if (dialog!.kind === "qualification") {
     const d = dialog as Extract<Dialog, { kind: "qualification" }>;
     root.querySelectorAll<HTMLInputElement>("[data-qualified-person]").forEach(input => input.onchange = () => { if (input.checked) d.selected.add(input.dataset.qualifiedPerson!); else d.selected.delete(input.dataset.qualifiedPerson!); });
@@ -829,7 +868,7 @@ function scheduleHtml(p: Plan | null): string {
   const shownIssues = viewingFormal ? (p.formalIssues ?? []) : waitingForPeople ? p.issues.filter(i=>!["coverage_shortfall","lock_missing", ...(p.needsPreparation ? ["missing_work_time", "incomplete_work_time", "incomplete_availability"] : [])].includes(i.code)) : p.issues;
   const issueSummary = waitingForPeople ? "待完成：选择当天人员" : viewingFormal && shownIssues.length ? `带问题归档（${shownIssues.length} 项待处理）` : `缺项与冲突（${shownIssues.length}）`;
   const columns = [...(schedule?.flights.map(f => f.flightNo) ?? p.flightColumns ?? p.day.flights.map(f => f.flightNo)), ...(schedule?.tasks.some(t => !t.flightId) ? ["支援"] : [])];
-  const tableStyle = `--schedule-cell-font-scale:${(state.displayPreferences.cellSize ?? 100) / 100};${scheduleLayout === "flights" ? `min-width:${Math.max(660, columns.length * 270)}px` : ""}`;
+  const tableStyle = `--schedule-cell-font-scale:${(state.displayPreferences.cellSize ?? 100) / 100};${scheduleLayout === "flights" ? `min-width:${Math.max(420, 140 + columns.length * 160)}px` : ""}`;
   const roles = [...new Set([...p.day.roleNames, ...Object.keys(schedule?.matrix ?? {})])];
   roles.sort((a, b) => (p.day.roleNames.indexOf(a) < 0 ? Infinity : p.day.roleNames.indexOf(a)) - (p.day.roleNames.indexOf(b) < 0 ? Infinity : p.day.roleNames.indexOf(b)));
   const rows = schedule ? roles.map(role => {
@@ -892,7 +931,7 @@ function scheduleHtml(p: Plan | null): string {
     const actions = `<div class="schedule-position-actions"><button type="button" class="cell-pick-button" data-pick-cell title="添加人员" aria-label="为${html(positionLabel)}添加人员" ${edits.dayDirty ? "disabled" : ""}>${icon("plus")}</button><button type="button" class="cell-clear-button" data-clear-position="${html(JSON.stringify(positionCells))}" title="${html(clearTitle)}" aria-label="清空${html(positionLabel)}人员" ${edits.dayDirty || !positionCells.length ? "disabled" : ""}>${icon("eraser")}</button></div>`;
     return `<td ${span} data-position-label="${html(positionLabel)}" class="${hasIssue ? "schedule-cell-issue" : ""} ${hasConflict ? "schedule-cell-conflict" : hasVacancy ? "schedule-cell-vacancy" : ""}" data-drop-ids="${html(JSON.stringify(segments.map(s => s.task_id)))}" ${cell ? `data-cell-id="${html(cell.id)}"` : ""} title="${html(cellIssues.map(i=>i.message).join("；"))}"><div class="schedule-cell" data-edit-cell="${html(role)}" data-column="${html(column)}" ${cell && !merged ? `data-cell-text="${html(cell.id)}"` : ""} ${merged ? `data-shared-editor title="共享轮换：点击姓名或＋选人，双击此格逐段输入姓名"` : ""} contenteditable="${!edits.dayDirty && !!cell && !merged}" role="textbox" aria-label="${html(column)} ${html(role)} 人员姓名" aria-multiline="false" tabindex="0">${pendingContents}</div>${actions}${hasIssue ? `<button class="cell-warning" data-cell-issues="${html(cell?.id ?? segments[0]?.task_id ?? "")}" aria-label="查看本格问题">!</button>` : ""}<button class="cell-detail-button" data-cell-detail="${html(role)}" data-column="${html(column)}" ${merged ? `data-shared-tasks="${html(JSON.stringify(segments.map(s => s.task_id)))}"` : ""} aria-label="${html(column)} ${html(role)} 选人及岗位详情" ${edits.dayDirty ? "disabled" : ""}>⋯</button></td>`;
   }).join("")}</tr>`; }).join("") : "";
-  return `<div class="wb-title"><h2>${html(p.day.serviceDate)} · 航班排班</h2><span class="wb-tag">${html(status(p))}</span><p>格子可直接打字，回车或离开保存；姓名可拖动，拖到姓名上交换。</p></div>${waitingForPeople ? `<section id="choose-people-notice" class="wb-card preparation-next"><div><strong>下一步：选择当天人员</strong><p>${html(p.preparationNotice)}</p></div><button id="choose-duty-workers" class="btn btn-primary">选择当天人员</button></section>` : ""}${(viewingFormal ? p.formalConfigurationStatus : p.configurationStatus)?.stale ? `<p id="schedule-configuration-stale" class="wb-warning" role="status"><strong>排班设置已修改，当前${viewingFormal ? "归档" : "班表"}尚未按新设置重新生成。</strong> ${html((viewingFormal ? p.formalConfigurationStatus : p.configurationStatus)!.changed.join("、"))}。${viewingFormal ? "归档保留当时结果；请切回草稿重新排班。" : "请点击“重新排班”核对并应用最新设置。"}</p>` : ""}${edits.dayDirty ? '<p class="wb-warning">当天资料有未保存修改，请先到航班或配置页保存；当前矩阵仍对应上次已保存输入。</p>' : ""}<div class="wb-actionbar toolbar-band schedule-toolbar"><div class="toolbar-primary"><button id="solve-draft" class="btn btn-primary" ${edits.dayDirty ? "disabled" : ""}>↻ 重新排班</button><button id="archive-next" class="btn btn-success" ${edits.dayDirty ? "disabled" : ""}>归档并排后天</button><button id="export-formal" class="btn btn-outline-success" ${!edits.dayDirty ? "" : "disabled"}>导出结果</button><button id="share-html" class="btn btn-outline-secondary" title="导出HTML" ${!edits.dayDirty ? "" : "disabled"}>HTML</button><button id="share-png" class="btn btn-outline-secondary" title="导出图片" ${!edits.dayDirty ? "" : "disabled"}>图片</button><button id="archive-only" class="btn btn-outline-secondary" ${!edits.dayDirty ? "" : "disabled"}>仅归档</button><button id="configure-half-rest" class="btn btn-outline-secondary" ${viewingFormal ? "disabled" : ""}>半休人员 ${p.day.memberAvailability.filter(a=>a.participating&&a.halfRest).length || ""}</button><button id="previous-schedule" class="btn btn-outline-secondary">上班对照</button><button id="undo-move" class="btn btn-outline-secondary" ${p.undoAvailable && !edits.cells.size ? "" : "disabled"}>撤销修改</button><button id="clear-draft" class="btn btn-outline-danger schedule-clear-all" title="清空当前草稿中的人员安排" aria-label="清空当前草稿中的人员安排" ${viewingFormal ? "disabled" : ""}>${icon("eraser")}</button><div class="schedule-secondary-actions"><button id="schedule-flights">航班 / 当天人员</button><button id="phase-config">岗位性质 / 兼任</button><button id="toggle-schedule-layout">${scheduleLayout === "flights" ? "原保障表布局" : "按航班布局"}</button></div></div>${supportModeSetting(state.supportMode ?? false, "schedule-support-mode")}<div class="toolbar-meta"><span>${waitingForPeople ? "先核对当天人员" : p.valid ? "✓ 可归档" : `草稿 · ${p.issues.length} 项待处理`}</span></div></div><section id="schedule-issues" class="wb-card schedule-issues"><h3 class="schedule-panel-heading">${html(issueSummary)}</h3><ul>${waitingForPeople ? `<li>${html(p.preparationNotice)}</li>${shownIssues.map(i=>`<li>${html(issueText(i.message,p))}</li>`).join("")}` : !viewingFormal && p.needsPreparation && shownIssues.length ? '<li>点击“重新排班”，选择当天人员；普通岗位和正常出勤无需填写起止时间。归档记录保留。</li>' : shownIssues.map(i => `<li><button class="issue-jump" data-issue-tasks="${html(JSON.stringify(i.relatedTaskIds?.length ? i.relatedTaskIds : [i.taskId].filter(Boolean)))}">${html(issueText(i.message, p))}</button></li>`).join("") || "<li>当前草稿可采用</li>"}</ul></section>${schedule?.members.some(m=>m.halfRest) ? `<p class="section-note half-rest-summary">半休：${schedule.members.filter(m=>m.halfRest).map(m=>`${html(m.name)}（${html(halfRestDescription(m))}${schedule.memberFlights.some(a=>a.memberId===m.id&&a.count>0)?"":m.teamLeader?"，分队长当天无安排":"，当天未排到航班，请处理"}）`).join("、")}</p>` : ""}${!viewingFormal ? paletteHtml(p, schedule, selectedPaletteTarget, placingPerson?.memberId ?? "") + '<p class="schedule-legend"><span class="legend-vacancy">琥珀色：缺人或有待核对提醒</span><span class="legend-conflict">红色：安排有冲突或资料待处理</span></p>' : ""}<section class="wb-card wb-scroll schedule-sheet" data-zoom-sheet><table class="wb-table wb-matrix ${scheduleLayout === "flights" ? "flight-grid" : ""}" style="${tableStyle}"><caption>服务 ${html(p.day.serviceDate.slice(5).replace("-", "."))}</caption>${scheduleLayout === "flights" && rows ? flightGrid(rows, columns, schedule?.flights ?? p.day.flights) : `<thead><tr><th>岗位</th>${columns.map(c => `<th scope="col">${flightHeader(c, schedule?.flights ?? p.day.flights)}</th>`).join("")}</tr></thead><tbody>${rows || '<tr><td>当前资料尚未形成任务，原姓名和问题保留在归档中。</td></tr>'}</tbody>`}</table></section>${relaxedSummaryHtml(viewingFormal ? state.formalRelaxedShiftSummary : state.relaxedShiftSummary)}${scheduleExtras(state, p, schedule)}`;
+  return `<div class="wb-title"><h2>${html(p.day.serviceDate)} · 航班排班</h2><span class="wb-tag">${html(status(p))}</span><p>格子可直接打字，回车或离开保存；姓名可拖动，拖到姓名上交换。</p></div>${waitingForPeople ? `<section id="choose-people-notice" class="wb-card preparation-next"><div><strong>下一步：选择当天人员</strong><p>${html(p.preparationNotice)}</p></div><button id="choose-duty-workers" class="btn btn-primary">选择当天人员</button></section>` : ""}${(viewingFormal ? p.formalConfigurationStatus : p.configurationStatus)?.stale ? `<p id="schedule-configuration-stale" class="wb-warning" role="status"><strong>排班设置已修改，当前${viewingFormal ? "归档" : "班表"}尚未按新设置重新生成。</strong> ${html((viewingFormal ? p.formalConfigurationStatus : p.configurationStatus)!.changed.join("、"))}。${viewingFormal ? "归档保留当时结果；请切回当前班表重新排班。" : "请点击“重新排班”核对并应用最新设置。"}</p>` : ""}${!viewingFormal && p.templateSyncReview?.length ? `<section class="wb-warning text-danger" role="alert"><strong>模板同步待核对</strong><ul>${p.templateSyncReview.map(text=>`<li>${html(text)}</li>`).join("")}</ul><button id="acknowledge-template-sync" class="btn btn-outline-secondary">已核对同步提醒</button></section>` : ""}${edits.dayDirty ? '<p class="wb-warning">当天资料有未保存修改，请先到航班或配置页保存；当前矩阵仍对应上次已保存输入。</p>' : ""}<div class="wb-actionbar toolbar-band schedule-toolbar"><div class="toolbar-primary"><button id="solve-draft" class="btn btn-primary" ${edits.dayDirty ? "disabled" : ""}>↻ 重新排班</button><button id="archive-next" class="btn btn-success" ${edits.dayDirty ? "disabled" : ""}>归档并排后天</button><button id="export-formal" class="btn btn-outline-success" ${!edits.dayDirty ? "" : "disabled"}>导出结果</button><button id="archive-only" class="btn btn-outline-secondary" ${!edits.dayDirty ? "" : "disabled"}>仅归档</button><button id="configure-half-rest" class="btn btn-outline-secondary" ${viewingFormal ? "disabled" : ""}>半休人员 ${p.day.memberAvailability.filter(a=>a.participating&&a.halfRest).length || ""}</button><button id="previous-schedule" class="btn btn-outline-secondary">上班对照</button><button id="undo-move" class="btn btn-outline-secondary" ${p.undoAvailable && !edits.cells.size ? "" : "disabled"}>撤销修改</button><button id="clear-draft" class="btn btn-outline-danger schedule-clear-all" title="清空当前班表中的人员安排" aria-label="清空当前班表中的人员安排" ${viewingFormal ? "disabled" : ""}>${icon("eraser")}</button><div class="schedule-secondary-actions"><button id="schedule-flights">航班 / 当天人员</button><button id="phase-config">岗位性质 / 兼任</button><button id="toggle-schedule-layout">${scheduleLayout === "flights" ? "经典表格样式" : "紧凑表格样式"}</button></div></div>${supportModeSetting(state.supportMode ?? false, "schedule-support-mode")}<div class="toolbar-meta"><span>${waitingForPeople ? "先核对当天人员" : p.valid ? "✓ 可归档" : `当前班表 · ${p.issues.length} 项待处理`}</span></div></div><section id="schedule-issues" class="wb-card schedule-issues"><h3 class="schedule-panel-heading">${html(issueSummary)}</h3><ul>${waitingForPeople ? `<li>${html(p.preparationNotice)}</li>${shownIssues.map(i=>`<li>${html(issueText(i.message,p))}</li>`).join("")}` : !viewingFormal && p.needsPreparation && shownIssues.length ? '<li>点击“重新排班”，选择当天人员；普通岗位和正常出勤无需填写起止时间。归档记录保留。</li>' : shownIssues.map(i => `<li><button class="issue-jump" data-issue-tasks="${html(JSON.stringify(i.relatedTaskIds?.length ? i.relatedTaskIds : [i.taskId].filter(Boolean)))}">${html(issueText(i.message, p))}</button></li>`).join("") || "<li>当前班表可采用</li>"}</ul></section>${schedule?.members.some(m=>m.halfRest) ? `<p class="section-note half-rest-summary">半休：${schedule.members.filter(m=>m.halfRest).map(m=>`${html(m.name)}（${html(halfRestDescription(m))}${schedule.memberFlights.some(a=>a.memberId===m.id&&a.count>0)?"":m.teamLeader?"，分队长当天无安排":"，当天未排到航班，请处理"}）`).join("、")}</p>` : ""}${!viewingFormal ? paletteHtml(p, schedule, selectedPaletteTarget, placingPerson?.memberId ?? "") + '<p class="schedule-legend"><span class="legend-vacancy">琥珀色：缺人或有待核对提醒</span><span class="legend-conflict">红色：安排有冲突或资料待处理</span></p>' : ""}<section class="wb-card wb-scroll schedule-sheet" data-zoom-sheet><table class="wb-table wb-matrix ${scheduleLayout === "flights" ? "flight-grid" : ""}" style="${tableStyle}"><caption>服务 ${html(p.day.serviceDate.slice(5).replace("-", "."))}</caption>${scheduleLayout === "flights" && rows ? flightGrid(rows, columns, schedule?.flights ?? p.day.flights) : `<thead><tr><th>岗位</th>${columns.map(c => `<th scope="col">${flightHeader(c, schedule?.flights ?? p.day.flights)}</th>`).join("")}</tr></thead><tbody>${rows || '<tr><td>当前资料尚未形成任务，原姓名和问题保留在归档中。</td></tr>'}</tbody>`}</table></section>${relaxedSummaryHtml(viewingFormal ? state.formalRelaxedShiftSummary : state.relaxedShiftSummary)}${scheduleExtras(state, p, schedule)}`;
 }
 
 
@@ -995,7 +1034,8 @@ function bindScheduleEditing(): void {
     if (!plan()?.undoAvailable || edits.cells.size) return;
     await run("undo-edit");
   });
-  root.querySelector<HTMLButtonElement>("#clear-draft")?.addEventListener("click", async () => { if (await flushCells() && confirm("清空当前草稿中的人员安排？已采用的正式班表保留。")) await run("clear-draft"); });
+  root.querySelector<HTMLButtonElement>("#acknowledge-template-sync")?.addEventListener("click", async () => { if (await flushCells()) await run("acknowledge-template-sync"); });
+  root.querySelector<HTMLButtonElement>("#clear-draft")?.addEventListener("click", async () => { if (await flushCells() && confirm("清空当前班表中的人员安排？归档记录保留。")) await run("clear-draft"); });
   editor.bind();
   bindScheduleExtras(root, state.displayPreferences, preferences => { void run("save-display-preferences", preferences); });
   root.querySelectorAll<HTMLButtonElement>("[data-issue-tasks]").forEach(button => button.onclick = () => {
@@ -1064,7 +1104,6 @@ function bindSchedule(): void {
   root.querySelector<HTMLButtonElement>("#archive-only")?.addEventListener("click", async()=>{if(await flushCells())await run("archive-only");});
   root.querySelector<HTMLButtonElement>("#toggle-schedule-layout")?.addEventListener("click", async()=>{if(await flushCells())await run("save-display-preferences",{...state.displayPreferences,layout:scheduleLayout === "flights" ? "matrix" : "flights"});});
   root.querySelector<HTMLButtonElement>("#previous-schedule")?.addEventListener("click",()=>{root.querySelector<HTMLElement>("#previous-comparison")?.scrollIntoView({block:"start",behavior:"smooth"});});
-  for (const format of ["html","png"] as const) root.querySelector<HTMLButtonElement>(`#share-${format}`)?.addEventListener("click",async()=>{if(!viewingFormal && (!await flushCells() || !await run("adopt")))return;const previous=viewingFormal;try{viewingFormal=true;render();shareSheet(format,selectedDate);}catch(error){message=String(error);}finally{viewingFormal=previous;render();}});
   root.querySelector<HTMLButtonElement>("#choose-duty-workers")?.addEventListener("click",async()=>{
     await openPreparation("reschedule");
     root.querySelector("#prepare-people-heading")?.scrollIntoView({block:"start"});
@@ -1072,10 +1111,10 @@ function bindSchedule(): void {
   root.querySelector<HTMLButtonElement>('#phase-config')?.addEventListener('click',()=>{section='config';render();const el=document.querySelector<HTMLDetailsElement>('#day-demands');if(el){el.open=true;el.scrollIntoView({block:'center'});}});
 
   root.querySelector<HTMLButtonElement>("#schedule-flights")?.addEventListener("click", () => navigate("flights"));
-  root.querySelector<HTMLButtonElement>("#view-formal")?.addEventListener("click", () => { viewingFormal = !viewingFormal; render(); });
+
   if (viewingFormal) {
-    for (const selector of ["#solve-draft", "#adopt-draft", "#cancel-preview", "#archive-next", "#archive-only", "#undo-move", "#clear-draft"]) root.querySelector(selector)?.remove();
-    root.querySelector(".wb-title p")!.textContent = "正在查看已采用的正式快照，人员与时段和正式Excel一致。返回草稿可继续编辑。";
+    for (const selector of ["#solve-draft", "#archive-next", "#archive-only", "#undo-move", "#clear-draft"]) root.querySelector(selector)?.remove();
+    root.querySelector(".wb-title p")!.textContent = "正在查看已采用的正式快照，人员与时段和正式Excel一致。请在历史页查看归档；按日期打开当前班表可继续编辑。";
     root.querySelector(".wb-title .wb-tag")!.textContent = "已采用正式快照";
     root.querySelector<HTMLElement>(".wb-actionbar span")!.textContent = plan()!.formalIssues?.length ? `带问题归档 · ${plan()!.formalIssues!.length} 项待处理` : "归档结果校验通过";
     root.querySelector<HTMLElement>("#schedule-issues")!.hidden = !plan()!.formalIssues?.length;
@@ -1087,8 +1126,8 @@ function bindSchedule(): void {
   root.querySelector<HTMLButtonElement>("#solve-draft")?.addEventListener("click", () => { if (!edits.dayDirty) void openPreparation("reschedule"); });
   root.querySelector<HTMLButtonElement>("#archive-next")?.addEventListener("click", () => { if (!edits.dayDirty) void openPreparation("archive"); });
   bindScheduleEditing();
-  root.querySelector<HTMLButtonElement>("#cancel-preview")?.addEventListener("click", async () => { if (await flushCells()) await run("cancel-preview"); });
-  root.querySelector<HTMLButtonElement>("#adopt-draft")?.addEventListener("click", async () => { if (!edits.dayDirty && await flushCells() && !dialog && confirm("保存当前草稿为归档班表？原安排、空缺和校验问题都会保留，并替换此计划的归档结果。")) await run("adopt"); });
+
+
   root.querySelector<HTMLButtonElement>("#export-formal")?.addEventListener("click", async () => {
     if (!viewingFormal && (!await flushCells() || !await run("adopt"))) return;
     try {

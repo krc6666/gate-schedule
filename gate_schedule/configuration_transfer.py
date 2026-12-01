@@ -41,6 +41,8 @@ def prepare_import(state, payload):
     state = normalize_document(deepcopy(state))
     expected = state['revision']
     preview = _apply_configuration(state, payload)
+    from .current_schedule import synchronize
+    synchronize(state)
     state['revision'] = expected + 1
     validate_document(state)
     return PreparedImport(state, {**preview, 'expectedRevision': expected})
@@ -53,6 +55,9 @@ def _apply_configuration(state, payload):
     history_summary = {key: 0 for key in ('historyDayCount', 'historyPlanCount', 'newHistoryPlanCount', 'retainedHistoryPlanCount')}
     if 'history' in data:
         history = with_configuration(deepcopy(data['history']['state']))
+        if 'dutyRoster' in history:
+            from .domain import normalize_duty_roster
+            history['dutyRoster'] = normalize_duty_roster(history['dutyRoster'])
         validate_document(history)
         history_summary = merge_history(state, history)
     day = deepcopy(data["day"])
@@ -107,7 +112,7 @@ def _apply_configuration(state, payload):
     existing.update(incoming_roles)
     config["roleConfigs"] = list(existing.values())
     config.update(rotationEnabled=data["rotationEnabled"], rotationMinutes=data["rotationMinutes"], transitionMinutes=day["transitionMinutes"])
-    for key in ("handoffPreferences", "displayPreferences", "workRules", "supportMode", "dedicatedSupportThreshold"):
+    for key in ("handoffPreferences", "displayPreferences", "workRules", "supportMode", "dedicatedSupportThreshold", "dailyRoleLimits"):
         if key in data:
             incoming = deepcopy(data[key])
             if key == "displayPreferences":
@@ -178,14 +183,17 @@ def _apply_configuration(state, payload):
     if "teamLeaderSettings" in data:
         state["teamLeaderSettings"] = deepcopy(data["teamLeaderSettings"])
     if "dutyRoster" in data:
-        incoming = deepcopy(data['dutyRoster'])
+        from .domain import normalize_duty_roster
+        incoming = normalize_duty_roster(data['dutyRoster'])
+        if 'monthAnchors' not in incoming and 'monthAnchors' in state['dutyRoster']:
+            incoming['monthAnchors'] = deepcopy(state['dutyRoster']['monthAnchors'])
         if 'eveningPreferences' not in incoming and 'eveningPreferences' in state['dutyRoster']:
             incoming['eveningPreferences'] = deepcopy(state['dutyRoster']['eveningPreferences'])
         identity_map = {identity: by_name[name]['id'] for name, identity in data.get('peopleIds', {}).items()}
         for key in ('dutyMemberIds', 'standbyMemberIds'):
             incoming[key] = [identity_map.get(i, i) for i in incoming[key]]
         for row in incoming['overrides']:
-            row['dutyMemberId'] = identity_map.get(row['dutyMemberId'], row['dutyMemberId'])
+            row['dutyMemberIds'] = [identity_map.get(i,i) for i in row['dutyMemberIds']]
             row['standbyMemberIds'] = [identity_map.get(i,i) for i in row['standbyMemberIds']]
         state['dutyRoster'] = validate_duty_roster(incoming, {p['id'] for p in state['people']})
     if "weeklyFlightPresets" in data:
@@ -194,6 +202,9 @@ def _apply_configuration(state, payload):
         previous_templates = {f["flightNo"]: f for f in state["flightLibrary"]}
         state["flightLibrary"] = deepcopy(data["flightLibrary"])
         for flight in state["flightLibrary"]:
+            previous = previous_templates.get(flight['flightNo'], {})
+            if 'previousFlightNos' not in flight and 'previousFlightNos' in previous:
+                flight['previousFlightNos'] = deepcopy(previous['previousFlightNos'])
             if "roleNames" not in flight and flight["flightNo"] in previous_templates:
                 flight["roleNames"] = deepcopy(previous_templates[flight["flightNo"]]["roleNames"])
             previous_roles = {role['roleName']: role for role in previous_templates.get(flight['flightNo'], {}).get('roles', [])}
@@ -211,11 +222,16 @@ def _apply_configuration(state, payload):
     # Imported history/undo snapshots remain lossless. This maintained input is
     # the current result for its date; the UI never exposes retained copies as
     # alternative schedules.
-    plan_id = str(uuid4())
+    from .workspace_workflow import plan_for_date
+    existing = plan_for_date(state, day['serviceDate'])
+    plan_id = existing['id'] if existing else str(uuid4())
     plan = {"id": plan_id, "day": day, "inputRevision": 0, "draft": [], "adopted": None, "rotationMinutes": data["rotationMinutes"], "rotationEnabled": data["rotationEnabled"], "memberIds": {}, "preview": None, "configurationSource": data["source"], "message": "完整Excel配置已载入，当天输入已更新，可直接自动排班。归档记录保留。"}
     plan["balanceSettings"] = deepcopy(state["balanceSettings"])
     plan['dedicatedSupportThreshold'] = state['dedicatedSupportThreshold']
+    plan['dailyRoleLimits'] = deepcopy(state.get('dailyRoleLimits', []))
     plan['dedicatedSupportRetention'] = True
+    if existing:
+        plan['adopted'] = deepcopy(existing.get('adopted'))
     apply_personnel_policy(plan, state)
     sync_roster(plan, state["people"], refresh=False)
     plan["rotationEnabled"] = daily_settings.get("rotationEnabled", plan["rotationEnabled"])
@@ -223,9 +239,40 @@ def _apply_configuration(state, payload):
     if 'history' in data:
         source_state = data['history']['state']
         source = source_state['plans'].get(source_state.get('selectedPlanId'))
+        if source and source['day']['serviceDate'] == day['serviceDate']:
+            # Keep task/cell identities and personnel on a self-export. Latest
+            # template values are then applied once by the current owner.
+            preserved = deepcopy(existing or source)
+            previous_scenario, _ = plan_scenario(preserved)
+            preserved.update(id=plan_id, adopted=deepcopy(plan['adopted']))
+            # Visible maintenance tables own the imported input. Reuse saved
+            # identities so current people/notes continue to refer to its cells.
+            flight_ids = {f['flightNo']: f['id'] for f in preserved['day']['flights']}
+            cell_ids = {(c['flightNo'], c['roleName']): c['id'] for c in preserved['day']['cells']}
+            flight_mapping = {f['id']: flight_ids.get(f['flightNo'], f['id']) for f in day['flights']}
+            imported_day = deepcopy(day)
+            for flight in imported_day['flights']:
+                flight['id'] = flight_mapping[flight['id']]
+            for cell in imported_day['cells']:
+                cell['id'] = cell_ids.get((cell['flightNo'], cell['roleName']), cell['id'])
+                cell['flightId'] = flight_mapping[cell['flightId']]
+            imported_day['phaseHandoffs'] = [[flight_mapping.get(identity, identity) for identity in pair]
+                                             for pair in imported_day.get('phaseHandoffs', [])]
+            preserved['day'] = imported_day
+            preserved['rotationEnabled'] = plan['rotationEnabled']
+            preserved['rotationMinutes'] = plan['rotationMinutes']
+            if existing is None:
+                preserved['memberIds'] = deepcopy(plan['memberIds'])
+                identities = {source['memberIds'].get(name): identity for name, identity in plan['memberIds'].items()}
+                for assignment in preserved['draft']:
+                    assignment['memberId'] = identities.get(assignment['memberId'], assignment['memberId'])
+            plan = preserved
+            sync_roster(plan, state['people'], refresh=False)
+            from .current_schedule import reconcile_assignments
+            reconcile_assignments(plan, previous_scenario)
         if source and source['day']['serviceDate'] == day['serviceDate'] and source.get('cellNotes'):
             labels = {c['id']: (c['flightNo'], c['roleName']) for c in source['day']['cells']}
-            targets = {(c['flightNo'], c['roleName']): c['id'] for c in day['cells']}
+            targets = {(c['flightNo'], c['roleName']): c['id'] for c in plan['day']['cells']}
             plan['cellNotes'] = {targets[labels[key]]: deepcopy(text) for key, text in source['cellNotes'].items()
                                  if labels.get(key) in targets}
         if (source and not source['draft'] and source.get('lastEdit')
@@ -235,6 +282,8 @@ def _apply_configuration(state, payload):
             # History keeps the original feedback/undo; the maintained input
             # may have different cells and must not inherit stale task IDs.
             plan['lastEdit'] = {'taskIds': [], 'cellIds': []}
+    from .current_schedule import remember_templates
+    remember_templates(state, plan)
     state["plans"][plan_id] = plan
     state["selectedPlanId"] = plan_id
     return {"payload": data, **history_summary, "newPeopleCount": new_people, "newQualificationCount": added, "removedQualificationCount": removed, "peopleCount": len(day["roster"]), "flightCount": len(day["flights"]), "serviceDate": day["serviceDate"], "handoffPreferenceCount": len(state["handoffPreferences"]),**({'retainedChainCount':retained_chain_count} if retained_chain_count else {})}
@@ -246,10 +295,10 @@ def _history_views(state):
         versions = {}
         scenario, _ = plan_scenario(plan)
         if scenario:
-            versions['草稿'] = (scenario, plan['draft'])
+            versions['当前'] = (scenario, plan['draft'])
         if plan.get('adopted') and plan['adopted'].get('scenario'):
             formal = plan['adopted']
-            versions['正式'] = (scenario_from_dict(formal['scenario']), formal['assignments'])
+            versions['归档'] = (scenario_from_dict(formal['scenario']), formal['assignments'])
         result[identity] = {}
         for version, (scenario, assignments) in versions.items():
             flights = {f.id: f.flight_no for f in scenario.flights}
@@ -263,13 +312,15 @@ def _history_views(state):
 
 def prepare_export(state, plan_id=None, service_date=None):
     state = normalize_document(deepcopy(state))
+    from .current_schedule import synchronize
+    synchronize(state)
     history = {"formatVersion": 2, "state": deepcopy(state)}
     state["people"] = [p for p in state["people"] if not p.get("deleted", False)]
     current_ids = {p["id"] for p in state["people"]}
     for key in ('dutyMemberIds', 'standbyMemberIds'):
         state['dutyRoster'][key] = [i for i in state['dutyRoster'][key] if i in current_ids]
     for row in state['dutyRoster']['overrides']:
-        if row['dutyMemberId'] not in current_ids: row['dutyMemberId'] = None
+        row['dutyMemberIds'] = [i if i in current_ids else None for i in row['dutyMemberIds']]
         row['standbyMemberIds'] = [i if i in current_ids else None for i in row['standbyMemberIds']]
     state["balanceSettings"]["priorityAdjustments"] = [a for a in state["balanceSettings"]["priorityAdjustments"] if a["memberId"] in current_ids]
     plan_id = plan_id or state['selectedPlanId']
@@ -354,6 +405,7 @@ def prepare_export(state, plan_id=None, service_date=None):
     payload['workRules'] = deepcopy(state.get('workRules',empty_work_rules()))
     payload['supportMode'] = state.get('supportMode', False)
     payload['dedicatedSupportThreshold'] = state['dedicatedSupportThreshold']
+    payload['dailyRoleLimits'] = deepcopy(state.get('dailyRoleLimits', []))
     # A complete export explicitly writes disabled switches. Old imported files
     # may omit them, so materialize the domain values only on this export path.
     flags = {r.role_name: r.exclusive_same_flight for r in imported_day_from_dict(payload['day']).role_configs}

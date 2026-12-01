@@ -58,6 +58,7 @@ test('规则保存与重点次数：真实页面、累计修正、切月隔离�
   const stats=month=>({revision:state.revision,month,months:['2026-08','2026-07','2026-06'],totals:[{memberId:'a',count:23},{memberId:'b',count:1}],scopedTotals:[{flightNo:'',roleName:'核验',totals:[{memberId:'a',count:0}]},{flightNo:'F1',roleName:'',totals:[{memberId:'a',count:7}]}],roles:[{flightNo:'F0',roleName:'主验',members:[{memberId:'a',memberName:'甲',qualified:true,historyCount:3,adjustment:state.balanceSettings.priorityAdjustments.filter(item=>item.month===month).reduce((sum,item)=>sum+item.delta,0),effectiveCount:3+state.balanceSettings.priorityAdjustments.filter(item=>item.month===month).reduce((sum,item)=>sum+item.delta,0),dates:[`${month}-02`]},{memberId:'b',memberName:'乙',qualified:false,historyCount:1,adjustment:0,effectiveCount:1,dates:[`${month}-04`]}]},{flightNo:'F0',roleName:'核验',members:[{memberId:'a',memberName:'甲',qualified:true,historyCount:0,adjustment:0,effectiveCount:0,dates:[]}]},{flightNo:'F1',roleName:'主验',members:[{memberId:'a',memberName:'甲',qualified:true,historyCount:7,adjustment:0,effectiveCount:7,dates:[]}]}]});
   const state={dedicatedSupportThreshold:2,relaxedShiftSettings:{earlyDepartureCutoffTime:'12:00',afternoonRestStartTime:'12:00',afternoonRestEndTime:'18:00',lateShiftEndTime:'23:00',lateFlightNos:[]},halfRestSettings:{exemptFlightCount:true},personnelStatuses:["正常","病假","休假"],teamLeaderSettings:{lastUsed:true,exemptFlightCount:true},revision:51,selectedPlanId:null,plans:{},balanceSettings:settings,people:[{id:'a',name:'甲',active:true,eligibleRoleNames:['主验','核验']}],configuration:{roleConfigs:[{roleName:'接机1',requiredCount:1,workMode:'arrival'},{roleName:'主验',requiredCount:1,workMode:'boarding'},{roleName:'核验',requiredCount:1,workMode:'boarding'}],rotationEnabled:false,rotationMinutes:60,transitionMinutes:0},displayPreferences:{layout:'flights',zoom:100},flightLibrary:[{flightNo:'F0'},{flightNo:'F1'}],flightTemplates:[],weeklyFlightPresets:{},newRoleDefaults:{},workModes:{boarding:'登机环节'},handoffPreferences:[],suggestedHandoffPreferences:[],migrationReport:[]};
   state.coveragePolicy={choices:{protect:'优先保岗',normal:'正常安排','leave-empty':'缺人时优先留空'}};
+  state.dutyRoster={enabled:true,anchorDate:'2026-08-02',dutyMemberIds:[],standbyMemberIds:[],overrides:[]};
   const snapshot=()=>({...state,priorityStatistics:stats('2026-08')});
   let rejectSettings=false,queryMode='normal';const commands=[],held=[];
   const server=createServer((request,response)=>{
@@ -196,7 +197,8 @@ test('规则保存与重点次数：真实页面、累计修正、切月隔离�
   await click('[data-view=rules]');
   assert.equal(commands.length,0,'放弃临时修改不能写入');
   assert.equal(await evaluate('document.querySelectorAll("#save-rules").length'),1);
-  assert.equal(await evaluate('document.querySelectorAll(".rule-group").length'),14);
+  assert.equal(await evaluate('document.querySelectorAll(".rule-group").length'),15);
+  assert.equal(await evaluate('!!document.querySelector("#daily-role-limit-rules")'),true);
   await evaluate('(()=>{const el=document.querySelector("#rules-search");el.value="稀缺";el.dispatchEvent(new Event("input",{bubbles:true}));})()');
   assert.equal(await evaluate('document.querySelector("#base-rule-settings").hidden'),false);
   assert.equal(await evaluate('document.querySelector("#base-rule-settings").open'),true);

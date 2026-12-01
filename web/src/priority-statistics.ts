@@ -39,7 +39,7 @@ export function priorityStatisticsHtml(data: PriorityStatistics | null, selectio
     ${legacy.length ? `<details id="priority-legacy-adjustments" class="priority-legacy-adjustments"><summary>本月 ${legacy.length} 条旧修正未标明航班，已保留，未计入航班重点次数</summary>${legacy.map(a => `<p>${html(a.memberName)} · ${html(a.roleName)} · ${a.delta >= 0 ? "+" : ""}${a.delta}</p>`).join("")}<p class="section-note">请核对原记录后，通过配置Excel的“重点次数修正”表补填航班号；不确定时保留空白。</p></details>` : ""}
     <p data-priority-statistics-notice role="${error ? "alert" : "status"}" class="${error ? "text-danger" : "text-muted"}" ${error || pending ? "" : "hidden"}>${html(error || (pending ? "正在读取次数…" : ""))}</p>
     ${error ? '<button type="button" id="retry-priority-statistics" class="btn btn-sm btn-outline-secondary">重新读取次数</button>' : pending ? "" : table}
-    <details id="priority-statistics-help" class="priority-statistics-help"><summary>计次说明</summary><p>同一航班、同一岗位的分段不重复计次。当前所选已保存草稿替换同日正式记录，其他日期取最新正式。点击次数查看班表日期和修正；−/+只调整这名人员本月这个航班岗位的次数，不改班表或资质。重新排班使用最新次数；完整Excel及备份保留设置和修正。</p></details>
+    <details id="priority-statistics-help" class="priority-statistics-help"><summary>计次说明</summary><p>同一航班、同一岗位的分段不重复计次。当前所选已保存当前班表替换同日正式记录，其他日期取最新正式。点击次数查看班表日期和修正；−/+只调整这名人员本月这个航班岗位的次数，不改班表或资质。重新排班使用最新次数；完整Excel及备份保留设置和修正。</p></details>
   </section>`;
 }
 

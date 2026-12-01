@@ -11,7 +11,7 @@ export function bindWeeklyFlights(root: HTMLElement, state: State, day: Day | nu
   apply: (flights: State["flightTemplates"])=>void): void {
   const select=root.querySelector<HTMLSelectElement>("#weekly-day"); if (!select) return;
   const catalog=new Map(state.flightTemplates.map(f=>[f.flightNo,f]));
-  for (const f of day?.flights ?? []) catalog.set(f.flightNo,{flightNo:f.flightNo,windowStart:f.windowStart,windowEnd:f.windowEnd});
+  // Durable templates own future choices; saved days keep their historical numbers and times.
   const renderChoices=()=>{
     const chosen=state.weeklyFlightPresets?.[select.value] ?? (select.value===weekdayOf(date) ? day?.flights ?? [] : []);
     root.querySelectorAll<HTMLButtonElement>("[data-weekday]").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.weekday===select.value)));

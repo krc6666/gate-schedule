@@ -1,5 +1,5 @@
 /* 值机工作台的白底红色布局；登机口业务单独维护。 */
-.weekday-tabs{display:flex;gap:4px;border-bottom:1px solid #ddd;margin:12px 0 16px;overflow-x:auto}.weekday-tabs button{border:0;border-bottom:2px solid transparent;background:none;padding:10px 15px;white-space:nowrap;color:#69737e}.weekday-tabs [aria-selected=true]{color:#b4232d;border-bottom-color:#b4232d;font-weight:600}.flight-cards{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px!important;margin-bottom:20px!important}.flight-card{border:1px solid #dfe3e8;border-radius:6px;padding:14px;background:#fff;cursor:pointer}.flight-card:has(input:checked){border-color:#b4232d;background:#fff6f6}.flight-card span{display:grid;gap:5px}.flight-card strong{font-size:15px}.flight-card small{color:#69737e}.flight-template-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin-top:14px}.flight-template-list article{display:flex;gap:10px;align-items:center;border:1px solid #ddd;padding:12px;border-radius:5px;flex-wrap:wrap}.flight-template-list article span{color:#69737e;font-size:12px}.template-actions{padding:10px 14px}.schedule-toolbar{display:block!important;padding:12px!important}.toolbar-primary,.toolbar-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.toolbar-primary button{font-size:12px!important;min-height:30px!important;padding:5px 9px!important}.toolbar-meta{justify-content:space-between;margin-top:8px;color:#69737e;font-size:12px}.toolbar-meta .sheet-zoom{margin:0}.schedule-secondary-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;flex-basis:100%;border-top:1px solid #e2e8f0;padding-top:8px;margin-top:1px}.schedule-panel-heading{font-size:14px;margin:0 0 10px;font-weight:600}.wb-main .flight-grid{min-width:660px;table-layout:auto}.wb-main .flight-grid th{position:static;white-space:normal;min-width:95px;max-width:150px;font-size:12px!important}.wb-main .flight-grid thead th{background:#f2f3f5;text-align:center;border-bottom:1px solid #d5d9df}.wb-main .flight-grid thead tr:first-child th{font-size:15px!important;padding:12px}.wb-main .flight-grid td{min-width:130px;max-width:220px}.wb-main .flight-grid .flight-role{font-weight:500;background:#fafafa;color:#555}.wb-main .flight-grid td:nth-child(2n){border-right:2px solid #d5d9df}.wb-main .flight-grid .schedule-cell{font-size:14px}.schedule-progress{width:min(560px,92vw);z-index:1000}.schedule-progress progress{width:100%;height:8px;accent-color:#b4232d;margin:16px 0}.run-stages{padding:0;list-style:none;line-height:2;color:#748076}.run-stages .active{color:#b4232d;font-weight:600}.schedule-progress .modal-body p{font-size:12px;color:#69737e;line-height:1.7}.schedule-progress::backdrop{background:#20242a66}
+.weekday-tabs{display:flex;gap:4px;border-bottom:1px solid #ddd;margin:12px 0 16px;overflow-x:auto}.weekday-tabs button{border:0;border-bottom:2px solid transparent;background:none;padding:10px 15px;white-space:nowrap;color:#69737e}.weekday-tabs [aria-selected=true]{color:#b4232d;border-bottom-color:#b4232d;font-weight:600}.flight-cards{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px!important;margin-bottom:20px!important}.flight-card{border:1px solid #dfe3e8;border-radius:6px;padding:14px;background:#fff;cursor:pointer}.flight-card:has(input:checked){border-color:#b4232d;background:#fff6f6}.flight-card span{display:grid;gap:5px}.flight-card strong{font-size:15px}.flight-card small{color:#69737e}.flight-template-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin-top:14px}.flight-template-list article{display:flex;gap:10px;align-items:center;border:1px solid #ddd;padding:12px;border-radius:5px;flex-wrap:wrap}.flight-template-list article span{color:#69737e;font-size:12px}.template-actions{padding:10px 14px}.schedule-toolbar{display:block!important;padding:12px!important}.toolbar-primary,.toolbar-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.toolbar-primary button{font-size:12px!important;min-height:30px!important;padding:5px 9px!important}.toolbar-meta{justify-content:space-between;margin-top:8px;color:#69737e;font-size:12px}.toolbar-meta .sheet-zoom{margin:0}.schedule-secondary-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;flex-basis:100%;border-top:1px solid #e2e8f0;padding-top:8px;margin-top:1px}.schedule-panel-heading{font-size:14px;margin:0 0 10px;font-weight:600}.wb-main .flight-grid{min-width:420px;table-layout:fixed}.wb-main .flight-grid th{position:static;white-space:normal;min-width:95px;max-width:150px;font-size:12px!important}.wb-main .flight-grid thead th{background:#f2f3f5;text-align:center;border-bottom:1px solid #d5d9df}.wb-main .flight-grid thead tr:first-child th{font-size:15px!important;padding:12px}.wb-main .flight-grid td{min-width:130px;max-width:220px}.wb-main .flight-grid .schedule-cell{font-size:14px}.schedule-progress{width:min(560px,92vw);z-index:1000}.schedule-progress progress{width:100%;height:8px;accent-color:#b4232d;margin:16px 0}.run-stages{padding:0;list-style:none;line-height:2;color:#748076}.run-stages .active{color:#b4232d;font-weight:600}.schedule-progress .modal-body p{font-size:12px;color:#69737e;line-height:1.7}.schedule-progress::backdrop{background:#20242a66}
 .preparation-next{display:flex;gap:16px;align-items:center;justify-content:space-between;background:#f3f7fc;border:1px solid #ccd8e6;padding:16px}.preparation-next p{font-size:13px;line-height:1.7;margin-top:5px;color:#526478}.preparation-next strong{font-size:15px}@media(max-width:600px){.preparation-next{align-items:flex-start;flex-direction:column}}
 .import-summary{display:flex;flex-wrap:wrap;gap:14px;padding:12px 14px;border:1px solid #dfe3e8;background:#f7f8f9;border-radius:5px;font-size:13px}.import-summary strong{color:#b4232d}.qualification-import-table{min-width:520px!important}.qualification-import-table td:first-child{width:180px}.qualification-import-table td{line-height:1.8}
 .app-dialog{overflow:hidden}.app-dialog .modal-body{max-height:calc(85vh - 145px);overflow-y:auto}
@@ -48,7 +48,7 @@
 .schedule-name[draggable=true]{cursor:grab;border-radius:3px}.schedule-name:hover{background:#e9edf3}.schedule-name:active{cursor:grabbing}
 .wb-main .cell-detail-button{position:absolute;right:0;top:0;min-height:20px;padding:0 4px;border:0;background:#f4f5f7;opacity:0;font-size:13px}
 .wb-matrix td:hover .cell-detail-button,.wb-matrix td:focus-within .cell-detail-button{opacity:1}
-.schedule-palette{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:10px 0 14px;font-size:12px}.palette-people{display:flex;flex-wrap:wrap;gap:5px;width:100%}
+.schedule-palette{display:grid;gap:7px;margin:0;padding:6px;min-width:0;background:#fff;border:1px solid var(--border);border-radius:6px;font-size:12px}.palette-people{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;width:100%}
 .wb-main .palette-person{min-height:28px;padding:3px 10px;cursor:grab;font-size:12px}.wb-main .palette-person.selected{background:#fff1f2;border-color:var(--primary);color:var(--primary)}
 .schedule-sheet .wb-matrix .is-drop-target{background:#e8f3ed;box-shadow:inset 0 0 0 2px #21855b}.is-dragging{opacity:.45}
 .task-text-label{display:grid;gap:6px;font-size:12px;margin-bottom:12px}.task-text-label input{width:100%}.prepare-date{display:flex;align-items:center;gap:12px;margin-bottom:10px}
@@ -67,13 +67,13 @@
 .candidate-search{width:100%;margin:4px 0 8px}.candidate-notice,.candidate-preview{font-size:12px;line-height:1.5;padding:5px 0}.candidate-preview{border-top:1px solid #eee}
 .candidate-list{display:grid;gap:3px;max-height:230px;overflow:auto}.candidate-list button,.schedule-candidate-menu>[data-target-choice]{text-align:left;background:#fff;border:1px solid #eceef1;border-radius:4px;padding:8px;width:100%;white-space:normal;line-height:1.4}.candidate-list button small{display:block;color:#546270}.candidate-list button:disabled{opacity:1;background:#f6f6f6;color:#7c5252;cursor:not-allowed}.candidate-list button:disabled small{color:#965b4b}.candidate-list button[aria-selected=true],.candidate-list button:not(:disabled):hover{background:#fff0ef;border-color:#d66d66}
 .candidate-options>.candidate-list{display:flex;flex-wrap:wrap;gap:5px}.candidate-options>.candidate-list button{width:auto;min-width:54px;padding:6px 10px;text-align:center}.candidate-other{margin-top:10px;border-top:1px solid #eceef1;padding-top:8px}.candidate-other summary{font-size:12px;color:#647080;cursor:pointer}.candidate-other .candidate-list{margin-top:8px}.candidate-empty{color:#77818e;font-size:12px;padding:6px}
-.schedule-position-actions{display:flex;align-items:center;gap:3px;justify-content:flex-end;margin-bottom:4px}.wb-main .wb-matrix .schedule-position-actions button{position:static;width:23px;min-height:20px;height:20px;padding:2px 4px;border:1px solid #e5e8ec;border-radius:3px;background:#f8f9fa;color:#657181;opacity:1;line-height:1}.schedule-position-actions svg{width:14px;height:14px}.wb-main .wb-matrix .schedule-position-actions button:hover{background:#e9edf2;color:#283d55}.wb-main .wb-matrix .schedule-position-actions button:disabled{opacity:.4;cursor:default}.wb-main .wb-matrix .schedule-position-button{border:0;background:transparent;padding:3px 0;min-height:0;width:100%;justify-content:flex-start;text-align:left;white-space:normal;font:inherit;color:inherit}.wb-main .wb-matrix .schedule-position-button:hover{color:#b4232d;text-decoration:underline}.wb-matrix:not(.flight-grid) td>.schedule-position-actions{position:absolute;bottom:1px;right:2px;margin:0}.wb-matrix:not(.flight-grid) .schedule-cell{padding-bottom:24px}.flight-grid .flight-role{vertical-align:middle}.flight-grid td .schedule-cell{min-height:42px}
+.schedule-position-actions{display:flex;align-items:center;gap:3px;justify-content:flex-end;margin-bottom:4px}.wb-main .wb-matrix .schedule-position-actions button{position:static;width:23px;min-height:20px;height:20px;padding:2px 4px;border:1px solid #e5e8ec;border-radius:3px;background:#f8f9fa;color:#657181;opacity:1;line-height:1}.schedule-position-actions svg{width:14px;height:14px}.wb-main .wb-matrix .schedule-position-actions button:hover{background:#e9edf2;color:#283d55}.wb-main .wb-matrix .schedule-position-actions button:disabled{opacity:.4;cursor:default}.wb-matrix td>.schedule-position-actions{position:absolute;bottom:1px;right:2px;margin:0}.wb-matrix .schedule-cell{padding-bottom:24px}.flight-grid td .schedule-cell{min-height:42px}
 .wb-matrix td{position:relative}.cell-pick-button{position:absolute;left:1px;bottom:1px;background:transparent;border:0;color:#8c939c;font-size:13px;padding:0 4px;line-height:18px;opacity:.65}.wb-matrix td:hover .cell-pick-button,.cell-pick-button:focus{opacity:1;color:#b54a40}.cell-warning{position:absolute;top:2px;right:2px;background:#fff2ec;border:1px solid #c56447;border-radius:50%;color:#a53d28;font-size:11px;line-height:14px;width:16px;height:16px;padding:0}.schedule-cell-issue .schedule-cell{padding-right:14px}
 .issue-jump{border:0;background:none;text-align:left;color:inherit;padding:3px;white-space:normal;line-height:1.5;cursor:pointer}.issue-jump:hover{text-decoration:underline}.issue-focused{outline:3px solid #c45136;outline-offset:-3px}.person-focused{box-shadow:inset 0 0 0 3px #7d9fc5}.edit-warning{background:#fff4e4;border-left:4px solid #c76234;color:#813a21}.sheet-zoom{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin:8px 0 16px}.sheet-zoom label{display:flex;gap:8px;align-items:center}.sheet-zoom input{width:110px}.sheet-zoom button{padding:3px 9px}.schedule-name{cursor:pointer}.schedule-name:hover{background:#f7e9e7;border-radius:3px}
 .weekly-presets{margin-top:16px}.weekly-presets .weekday-choices{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0}.weekly-presets label{display:flex;gap:5px;align-items:center}
 .manual-feedback{position:fixed;bottom:18px;right:18px;z-index:800;width:min(420px,calc(100vw - 36px));max-height:180px;overflow:auto;padding:12px 32px 8px 14px;background:#fff;border:1px solid #d9dfe3;border-left:4px solid #738a73;border-radius:6px;box-shadow:0 4px 18px #25324222;font-size:13px}.manual-feedback p{margin:4px 0;line-height:1.6}.manual-feedback>button{position:absolute;right:4px;top:3px;border:0;background:none;font-size:20px;padding:1px 8px}.manual-feedback.edit-warning{background:#fff4e4;border-left-color:#c76234}
 .wb-main .wb-matrix .cell-pick-button{min-height:20px;width:20px;padding:0;border:0;background:transparent;font-size:13px;line-height:18px;color:#8c939c}.wb-main .wb-matrix .cell-warning{min-height:16px;width:16px;height:16px;padding:0;border:1px solid #c56447;border-radius:50%;background:#fff2ec;color:#a53d28;font-size:11px;line-height:14px;left:2px;right:auto}.wb-main button.issue-jump{min-height:0;border:0;border-radius:0;background:none;text-align:left;justify-content:flex-start;padding:3px;white-space:normal;color:inherit}
-.schedule-sheet .flight-grid th:first-child{width:auto;min-width:0}.schedule-sheet .flight-grid{table-layout:fixed;min-width:1060px}.schedule-sheet .flight-grid thead th{background:#f2f3f5;border-color:#d5d9df;font-weight:600}.schedule-sheet .flight-grid .flight-role{background:#fafafa;color:#555}.schedule-sheet .flight-grid th,.schedule-sheet .flight-grid td{border-color:#d5d9df}.schedule-sheet .flight-grid caption{background:#fff;border-color:#d5d9df}.schedule-toolbar .toolbar-meta .sheet-zoom{margin:0}
+.schedule-sheet .flight-grid th:first-child{width:140px;min-width:140px}.schedule-sheet .flight-grid{table-layout:fixed;min-width:420px}.schedule-role-column{width:140px}.schedule-sheet .flight-grid thead th{background:#f2f3f5;border-color:#d5d9df;font-weight:600}.schedule-sheet .flight-grid th,.schedule-sheet .flight-grid td{border-color:#d5d9df}.schedule-sheet .flight-grid caption{background:#fff;border-color:#d5d9df}.schedule-toolbar .toolbar-meta .sheet-zoom{margin:0}
 .handoff-preferences { padding: 14px 18px; border-top: 1px solid #e1e4e8; }
 .handoff-preferences h4 { margin: 0; font-size: 15px; }
 .handoff-preferences fieldset { margin: 12px 0; border: 1px solid #e1e4e8; border-radius: 6px; padding: 10px 14px; min-width: 0; }
@@ -265,7 +265,7 @@
 .previous-comparison-heading>div{min-width:0}
 .previous-empty{padding:16px 12px;margin:0;font-size:13px}
 .previous-schedule-grid{width:100%;border-collapse:collapse;table-layout:fixed;text-align:center;font-size:13px;line-height:1.6}
-.previous-role-column{width:96px}.previous-person-column{width:124px}
+.previous-role-column{width:140px}
 .previous-schedule-grid th,.previous-schedule-grid td{border:1px solid var(--border);padding:8px 7px;overflow-wrap:anywhere;white-space:normal}
 .previous-schedule-grid thead th{background:#f7f8f9;font-weight:600;font-size:11px}
 .previous-schedule-grid thead tr:first-child th{height:50px;padding:5px}
@@ -274,12 +274,19 @@
 .previous-schedule-grid .flight-time{color:var(--muted);font-size:11px;font-weight:400;white-space:nowrap}
 .previous-schedule-grid .previous-role{background:#fafafa;font-size:12px;font-weight:500;color:#59636e}
 .previous-schedule-grid .previous-person{height:40px;font-weight:600}
-.previous-schedule-grid td:nth-child(2n){border-right-width:2px}
+
 .previous-schedule-grid .previous-cell-vacancy{background:#fff4cf}.previous-schedule-grid .previous-cell-conflict{background:#ffe5e5}
 .previous-warning{color:#b4232d}.previous-board:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 @media(max-width:600px){.previous-comparison-heading{flex-wrap:wrap}.previous-comparison-heading>span{margin-left:auto}}
 #coverage-priority-rules .data-table{min-width:0;width:100%;table-layout:fixed}
+#daily-role-limit-rules .data-table{min-width:0;table-layout:fixed}
+#daily-role-limit-rules th:first-child{width:42%;white-space:normal;overflow-wrap:anywhere}
+#daily-role-limit-rules th:nth-child(2){width:18%;white-space:normal}
+#daily-role-limit-rules th:last-child{white-space:normal}
+#daily-role-limit-rules td label{display:flex;align-items:center;gap:6px}
+#daily-role-limit-rules input[type=number]{width:76px;min-width:0;max-width:100%}
+@media(max-width:600px){#daily-role-limit-rules .data-table th,#daily-role-limit-rules .data-table td{padding:8px 5px}}
 #coverage-priority-rules th,#coverage-priority-rules td{min-width:0;white-space:normal;overflow-wrap:anywhere}
 #coverage-priority-rules th:first-child{width:50%}
 #coverage-priority-rules td,#coverage-priority-rules thead th:not(:first-child){text-align:center}
@@ -483,8 +490,8 @@
 .schedule-sheet .wb-matrix .schedule-cell { font-size: calc(13px * var(--schedule-cell-font-scale, 1)); line-height: 1.55; }
 .schedule-sheet .wb-matrix .unfilled-name { font-size: calc(12px * var(--schedule-cell-font-scale, 1)); }
 .schedule-sheet .wb-matrix td { height: auto; min-height: 56px; }
-.schedule-sheet .wb-matrix th.flight-role { position: relative; padding-top: 27px; }
-.schedule-sheet .wb-matrix td > .schedule-position-actions { position: absolute; top: 2px; left: 2px; right: 2px; z-index: 4; display: flex; justify-content: space-between; margin: 0; pointer-events: none; }
+
+.schedule-sheet .wb-matrix td > .schedule-position-actions { position: absolute; top: 2px; bottom: auto; left: 2px; right: 2px; z-index: 4; display: flex; justify-content: space-between; margin: 0; pointer-events: none; }
 .schedule-sheet .wb-matrix .schedule-position-actions button { display: grid; width: 24px; height: 24px; min-height: 24px; padding: 0; place-items: center; border: 1px solid #d5d9df; border-radius: 4px; background: #fff; opacity: .92; pointer-events: auto; }
 .schedule-sheet .wb-matrix .schedule-position-actions button svg { width: 14px; height: 14px; }
 .schedule-sheet .wb-matrix .cell-warning { top: 3px; right: 30px; }
@@ -495,6 +502,7 @@
 .schedule-clear-all { display: grid; width: 32px; height: 30px; min-height: 30px; padding: 0; place-items: center; }
 .schedule-clear-all svg { width: 16px; height: 16px; }
 .schedule-sheet .wb-matrix .schedule-cell { min-height: 58px; padding: 20px 30px 20px 28px; }
+.schedule-sheet .flight-grid .schedule-cell { padding-top: 27px; }
 .role-timing-table{min-width:690px}.role-timing-table th small{display:block;max-width:290px;margin-top:4px;white-space:normal;font-weight:400}.role-timing-table .role-time-offset{width:130px;max-width:100%}
 @media(max-width:600px){
   .role-timing-table{display:block;min-width:0;width:100%}
@@ -512,3 +520,39 @@
 .duty-evening-row input:not([type="checkbox"]), .duty-evening-row select { width: 100%; max-width: 100%; }
 #duty-evening-settings { min-width: 0; margin: 1rem 0; }
 @media (max-width: 600px) { .duty-evening-row > label:has(select), .duty-evening-row > label:has(input[list]) { width: 100%; } }
+.schedule-board-layout { display: grid; grid-template-columns: minmax(0, max-content) minmax(220px, 1fr); gap: 14px; align-items: start; margin-bottom: 20px; }
+.schedule-board-layout > .schedule-sheet { margin-bottom: 0; }
+.schedule-board-layout.has-personnel { grid-template-columns: 166px minmax(0, max-content) minmax(180px, 1fr); }
+.schedule-board-layout > .schedule-palette { position: sticky; top: 68px; max-height: calc(100vh - 82px); overflow: auto; }
+.schedule-palette label { display: grid; gap: 4px; }
+.schedule-palette select { width: 100%; }
+.schedule-palette [data-palette-notice] { font-size: 11px; line-height: 1.5; }
+.wb-main button.palette-person { display: grid; grid-template-columns: 11px 3ch minmax(0, 1fr); align-items: center; gap: 3px; width: 100%; min-height: 28px; padding: 3px; text-align: left; }
+.wb-main .palette-person strong { min-width: 0; overflow-wrap: anywhere; }
+.palette-grip, .personnel-number { color: var(--muted); font-variant-numeric: tabular-nums; }
+.personnel-number { text-align: right; }
+#people-overview .wb-table th:first-child, #people-overview .personnel-number { width: 4.5em; text-align: center; }
+.wb-main .palette-person small { grid-column: 2 / -1; min-width: 0; overflow-wrap: anywhere; }
+.duty-summary { min-width: 0; display: grid; gap: 8px; padding: 2px 0; }
+.duty-summary-head { display: grid; gap: 2px; padding: 2px 3px 8px; border-bottom: 1px solid var(--border); }
+.duty-summary-head h3 { margin: 0; font-size: 14px; }
+.duty-summary-head > span, .duty-summary-card > small { color: var(--muted); font-size: 11px; }
+.duty-summary-cards { display: grid; gap: 6px; }
+.duty-summary-card { display: grid; gap: 5px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; }
+.duty-summary-card > span { color: var(--muted); font-size: 12px; }
+.duty-summary-card > strong { font-size: 16px; overflow-wrap: anywhere; }
+.duty-summary-card.is-duty { border-color: #e4c9cc; background: #fff7f7; }
+.duty-summary-card.is-standby { border-color: #c9dfd8; background: #f5fbf8; }
+.duty-summary-note, .duty-summary-warning { font-size: 12px; line-height: 1.7; margin: 8px 0 0; }
+.duty-summary-note { color: var(--muted); }
+.duty-summary-warning { color: #965b21; padding-left: 0; list-style: none; }
+@media(max-width:1000px) {
+  .schedule-board-layout { grid-template-columns: minmax(0, 1fr); }
+  .schedule-board-layout.has-personnel { grid-template-columns: 145px minmax(0, 1fr); }
+  .schedule-board-layout.has-personnel > .duty-summary { grid-column: 1 / -1; }
+  .duty-summary-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media(max-width:600px) {
+  .schedule-board-layout.has-personnel { grid-template-columns: minmax(0, 1fr); }
+  .schedule-board-layout > .schedule-palette { position: static; max-height: 240px; }
+}

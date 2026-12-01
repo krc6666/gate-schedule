@@ -14,7 +14,7 @@ _MARKER = '登机口历史快照-1'
 
 def append_configuration_history(book, history, schedules):
     state = history['state']
-    directory = _sheet(book, '历史目录', ['方案ID', '日期', '标题', '草稿分配条数', '正式结果', '航班数'])
+    directory = _sheet(book, '历史目录', ['方案ID', '日期', '标题', '当前安排条数', '归档记录', '航班数'])
     flights = _sheet(book, '历史航班', ['方案ID', '日期', '航班号', '保障开始', '保障结束'])
     assignments = _sheet(book, '历史排班', ['方案ID', '日期', '版本', '航班号', '岗位', '人员ID', '姓名', '开始时间', '结束时间'])
     for identity, plan in state['plans'].items():

@@ -1,0 +1,65 @@
+import {PGlite} from '@electric-sql/pglite';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+
+export const admin='11111111-1111-4111-8111-111111111111',a='22222222-2222-4222-8222-222222222222',b='33333333-3333-4333-8333-333333333333';
+export const group={stateVersion:2,timeVersion:2,revision:0,selectedPlanId:null,people:[],flightLibrary:[],handoffPreferences:[],migrationReport:[],plans:{},configuration:{roleConfigs:[]},displayPreferences:{},balanceSettings:{},teamLeaderSettings:{},halfRestSettings:{},relaxedShiftSettings:{},dutyRoster:{}};
+export const documents={'group-workspaces-v1':{formatVersion:3,revision:0,activeGroupId:'A',shared:{flightTemplates:[],weeklyFlightPresets:{}},groups:{A:{...group,people:[{id:'A-person',name:'A原人员'}]},B:{...group,people:[{id:'B-person',name:'B原人员'}]}}}};
+test('分组云端：迁移保留、账号隔离、管理员也受版本校验、旧整包写入关闭',async t=>{
+ const db=new PGlite();t.after(()=>db.close());
+ await db.exec(`create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;insert into auth.users values('${admin}'),('${a}'),('${b}');`);
+ await db.exec(await readFile(new URL('../../supabase/workspace.sql',import.meta.url),'utf8'));
+ await db.exec(`insert into public.gate_admin values(true,'${admin}');set request.jwt.claim.sub='${admin}'`);
+ await db.query('select public.gate_save_workspace(0,$1::jsonb)',[JSON.stringify(documents)]);
+ await db.exec(await readFile(new URL('../../supabase/202611190001_login_approval.sql',import.meta.url),'utf8'));
+ const migration=await readFile(new URL('../../supabase/202611300001_group_accounts.sql',import.meta.url),'utf8');
+ const legacy=(await db.query('select row_to_json(w) as w from public.gate_workspace w')).rows[0].w;
+ await assert.rejects(db.exec(migration.replace("notify pgrst,'reload schema';","select 1/0;")),/division by zero/);await db.exec('rollback');
+ assert.equal((await db.query("select to_regclass('public.gate_cloud_scopes') as name")).rows[0].name,null);
+ assert.deepEqual((await db.query('select row_to_json(w) as w from public.gate_workspace w')).rows[0].w,legacy);
+ await db.exec(migration);await db.exec(migration);
+ await db.exec(`insert into public.gate_group_accounts values('${a}','A'),('${b}','B');set role authenticated`);
+ const rpc=async(user,name,args=[])=>{await db.exec(`set request.jwt.claim.sub='${user}'`);return (await db.query(`select public.${name}(${args.map((_,i)=>'$'+(i+1)).join(',')}) as value`,args)).rows[0].value;};
+ for(const user of [admin,a,b])await rpc(user,'gate_acquire_session',['session-for-'+user]);
+ await t.test('不同账号同时有使用权，同账号交接仍隔离，旧设备不能越权',async()=>{
+   await assert.rejects(rpc(a,'gate_acquire_session',['another-device-A-123456']),/SESSION_ACTIVE/);
+   const request='request-new-A-123456';await rpc(a,'gate_request_login',['another-device-A-123456',request]);
+   await assert.rejects(rpc(b,'gate_decide_login',['session-for-'+b,request,true]),/SESSION_REQUEST_CLOSED/);
+   await rpc(a,'gate_decide_login',['session-for-'+a,request,false]);
+   assert.equal((await rpc(a,'gate_poll_login',['another-device-A-123456',request])).status,'rejected');
+   await assert.rejects(rpc(b,'gate_poll_login',['session-for-'+b,request]),/SESSION_REQUEST_INVALID/);
+ });
+ const read=user=>rpc(user,'gate_read_scopes_session',['session-for-'+user]);
+ const save=(user,changes,shared=1)=>rpc(user,'gate_save_scopes_session',['session-for-'+user,shared,JSON.stringify(changes)]);
+ const before=await read(admin);
+ assert.deepEqual(before.documents,documents);assert.deepEqual(before.versions,{A:1,B:1,shared:1});
+ const own=await read(a);assert.deepEqual(Object.keys(own.documents['group-workspaces-v1'].groups),['A']);assert.equal(JSON.stringify(own).includes('B原人员'),false);
+ await assert.rejects(save(a,{B:{expectedRevision:1,document:group}}),/GROUP_FORBIDDEN/);
+ await assert.rejects(save(a,{shared:{expectedRevision:1,document:documents['group-workspaces-v1'].shared}}),/GROUP_FORBIDDEN/);
+ const changed={...documents['group-workspaces-v1'].groups.A,revision:2};
+ assert.deepEqual((await save(a,{A:{expectedRevision:1,document:changed}})).versions,{A:2,shared:1});
+ await assert.rejects(save(admin,{A:{expectedRevision:1,document:group}}),/WORKSPACE_CONFLICT/,'管理员旧版本绝无强制覆盖通道');
+ await save(b,{B:{expectedRevision:1,document:{...documents['group-workspaces-v1'].groups.B,revision:3}}});
+ const after=await read(admin);assert.equal(after.documents['group-workspaces-v1'].groups.A.revision,2);assert.equal(after.documents['group-workspaces-v1'].groups.B.revision,3);
+ await assert.rejects(rpc(admin,'gate_save_workspace_session',['session-for-'+admin,1,JSON.stringify(documents)]),/permission denied|SCOPED_CLIENT_REQUIRED/);
+ await assert.rejects(db.exec('update public.gate_cloud_scopes set revision=99'),/permission denied/);
+ await t.test('共用模板修改必须连带校验两组，任何过期都回滚',async()=>{
+   const r=await read(admin),root=r.documents['group-workspaces-v1'];
+   const changes=Object.fromEntries(['A','B'].map(k=>[k,{expectedRevision:r.versions[k],document:root.groups[k]}]));
+   changes.shared={expectedRevision:r.versions.shared,document:root.shared};
+   await assert.rejects(save(a,changes,r.versions.shared),/GROUP_FORBIDDEN/);
+   changes.B.expectedRevision--;await assert.rejects(save(admin,changes,r.versions.shared),/WORKSPACE_CONFLICT/);assert.deepEqual(await read(admin),r);
+   changes.B.expectedRevision++;await save(admin,changes,r.versions.shared);
+   await assert.rejects(save(a,{A:{expectedRevision:r.versions.A,document:root.groups.A}},r.versions.shared),/WORKSPACE_CONFLICT/);
+ });
+ await t.test('只有管理员可绑定已有账号，同账号重复绑定幂等，不能静默换组',async()=>{
+   await db.exec(`reset role;alter table auth.users add column email text;update auth.users set email=case id when '${admin}' then 'admin@test.invalid' when '${a}' then 'a@test.invalid' else 'b@test.invalid' end;set role authenticated`);
+   await assert.rejects(rpc(a,'gate_assign_group_account_session',['session-for-'+a,'b@test.invalid','A']),/GROUP_FORBIDDEN/);
+   await rpc(admin,'gate_assign_group_account_session',['session-for-'+admin,'a@test.invalid','A']);
+   await assert.rejects(rpc(admin,'gate_assign_group_account_session',['session-for-'+admin,'a@test.invalid','B']),/GROUP_ACCOUNT_ALREADY_ASSIGNED/);
+   await assert.rejects(rpc(admin,'gate_assign_group_account_session',['session-for-'+admin,'missing@test.invalid','A']),/no rows/);
+ });
+ const final=await read(admin);await db.exec('reset role');await db.exec(migration);await db.exec('set role authenticated');assert.deepEqual(await read(admin),final,'重复迁移不回放旧整包');
+ await db.exec('reset role');await assert.rejects(db.exec(await readFile(new URL('../../supabase/202611190001_login_approval.sql',import.meta.url),'utf8')),/refusing legacy login downgrade/);await db.exec('rollback;set role authenticated');assert.deepEqual(await read(admin),final,'旧安装脚本不能重新开启旧整包接口');
+});

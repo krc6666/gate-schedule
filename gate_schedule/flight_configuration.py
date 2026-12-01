@@ -9,8 +9,12 @@ def validate_library(library):
         raise ValueError("航班模板必须为列表")
     validate_weekly_flights({"0": [{k: f[k] for k in ("flightNo", "windowStart", "windowEnd")} for f in library]})
     for flight in library:
-        if set(flight) - {"flightNo", "windowStart", "windowEnd", "roles", "roleNames"}:
+        if set(flight) - {"flightNo", "windowStart", "windowEnd", "roles", "roleNames", "previousFlightNos"}:
             raise ValueError("航班模板不能包含旧人员、固定安排或出勤")
+        aliases = flight.get('previousFlightNos', [])
+        if (not isinstance(aliases, list) or any(not isinstance(n, str) or not n.strip() or n != n.strip() for n in aliases)
+                or len(aliases) != len(set(aliases)) or flight['flightNo'] in aliases):
+            raise ValueError('航班曾用号必须为不重复的有效航班号列表')
         if "roleNames" in flight:
             names = flight["roleNames"]
             if not isinstance(names, list) or any(not isinstance(n, str) or not n.strip() or n != n.strip() for n in names) or len(names) != len(set(names)):
@@ -110,11 +114,80 @@ def save_template(state, payload):
     with_role_membership(state)
 
 
+def _template_fields(payload):
+    number = payload.get('flightNo')
+    if not isinstance(number, str) or not number.strip():
+        raise ValueError('航班号不能为空')
+    fields = dict(flightNo=number.strip(), windowStart=payload.get('windowStart'), windowEnd=payload.get('windowEnd'))
+    validate_library([fields])
+    return fields
+
+
+def _check_template_number(state, number, original=None):
+    if any(f['flightNo'] != original and f['flightNo'].casefold() == number.casefold()
+           for f in state['flightLibrary']):
+        raise ValueError(f'航班号“{number}”已存在，请换一个航班号；原数据未改变')
+
+
+def create_template(state, payload):
+    """User creation is strict; role maintenance/import still use save_template."""
+    fields = _template_fields(payload)
+    _check_template_number(state, fields['flightNo'])
+    save_template(state, fields)
+
+
+def edit_template(state, payload):
+    """Migrate durable references and identity; current_schedule owns day updates.
+
+    The caller validates and commits its private document, or rejects the edit.
+    Group storage applies this operation to the other group before one CAS.
+    """
+    original = payload.get('originalFlightNo')
+    template = next((f for f in state['flightLibrary'] if f['flightNo'] == original), None)
+    if template is None:
+        raise ValueError('原航班模板不存在，请刷新后重试；原数据未改变')
+    fields = _template_fields(payload)
+    number = fields['flightNo']
+    _check_template_number(state, number, original)
+    matches = lambda value: isinstance(value, str) and value.casefold() == original.casefold()
+    for flights in state.get('weeklyFlightPresets', {}).values():
+        for flight in flights:
+            if matches(flight['flightNo']):
+                flight.update(fields)
+    if number != original:
+        template['previousFlightNos'] = list(dict.fromkeys([
+            *(n for n in template.get('previousFlightNos', []) if n != number), original]))
+        for role in state['configuration']['roleConfigs']:
+            timings = role.get('flightTimings') or {}
+            keys = [key for key in timings if matches(key)]
+            target = number.upper()  # domain.validate_flight_timings owns canonical keys.
+            if keys and any(key not in keys and key.upper() == target for key in timings):
+                raise ValueError(f'{number}的岗位时间特例已存在，与改名发生冲突；原数据未改变')
+            for key in keys:
+                timings[target] = timings.pop(key)
+        collections = [state.get('handoffPreferences', []),
+                       state.get('balanceSettings', {}).get('priorityFlightRoles', []),
+                       state.get('balanceSettings', {}).get('priorityAdjustments', []),
+                       state.get('dutyRoster', {}).get('eveningPreferences', [])]
+        collections.extend(state.get('workRules', {}).get(key, [])
+                           for key in ('pairs', 'baggage', 'separationGroups', 'forbiddenHandoffs'))
+        for rows in collections:
+            for row in rows:
+                if matches(row.get('flightNo')):
+                    row['flightNo'] = number
+        for key in ('lateFlightNos', 'statisticsFlightNos'):
+            settings = state.get('relaxedShiftSettings', {})
+            if key in settings:
+                settings[key] = [number if matches(value) else value for value in settings[key]]
+    template.update(fields)
+
+
 def remember_day(state, day):
     """Import is an explicit configuration update; ordinary saved drafts never update defaults."""
     shadow = {"plans": {"incoming": {"day": day}}, "weeklyFlightPresets": {}}
     seed_library(shadow)
     for flight in shadow["flightLibrary"]:
+        flight['roleNames'] = list(day['roleNames'])
         save_template(state, flight)
 
 

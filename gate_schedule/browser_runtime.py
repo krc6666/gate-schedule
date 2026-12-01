@@ -10,7 +10,7 @@ from copy import deepcopy
 import inspect
 import json
 from pathlib import Path
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit, parse_qs, unquote
 
 from fastapi import HTTPException
 from starlette.requests import Request
@@ -55,6 +55,8 @@ def validate_cloud_documents(documents):
         (state.get('displayPreferences') or {}).setdefault('cellSize', 100)
         from .flight_configuration import with_role_membership
         with_role_membership(state)
+        from .domain import normalize_duty_roster
+        state['dutyRoster'] = normalize_duty_roster(state['dutyRoster'])
     candidate = deepcopy(root)
     groups = GroupWorkspaces(Path('/browser-unused'), store=BrowserStore({key: candidate}))
     groups._validate(candidate)
@@ -141,6 +143,16 @@ async def _execute(function, *args):
 
 async def request(raw):
     data = json.loads(raw)
+    access = data.get('access')
+    if data['url'] == '/__cloud_hydrate__':
+        try:
+            from .cloud_access import hydrate_documents
+            documents = hydrate_documents(data.get('documents'), access)
+            if documents is not None:
+                validate_cloud_documents(documents)
+            return json.dumps({'response': _json_response(200, {'valid': True}), 'documents': documents}, ensure_ascii=False)
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            return json.dumps({'response': _json_response(422, {'detail': str(error)}), 'documents': data.get('documents')}, ensure_ascii=False)
     if data['url'] == '/__cloud_validate__':
         try:
             validate_cloud_documents(data.get('documents'))
@@ -149,14 +161,19 @@ async def request(raw):
             response = _json_response(422, {'detail': str(error)})
         return json.dumps({'response': response, 'documents': data.get('documents')}, ensure_ascii=False)
     store = BrowserStore(data.get('documents'))
-    groups = GroupWorkspaces(Path('/browser-unused'), store=store)
+    original = deepcopy(store.documents) if access and not access['admin'] else None
+    if access:
+        from .cloud_access import ScopedGroups
+        groups = ScopedGroups(Path('/browser-unused'), store=store, access=access)
+    else:
+        groups = GroupWorkspaces(Path('/browser-unused'), store=store)
     app = BrowserRoutes()
     attach_workspace(app, Path('/browser-unused'), groups=groups, execute_task=_execute)
     url = urlsplit(data['url'])
     method = data.get('method', 'GET')
     body = base64.b64decode(data.get('body', ''))
     scope = {'type': 'http', 'http_version': '1.1', 'method': method,
-             'path': url.path, 'root_path': '', 'scheme': 'https',
+             'path': unquote(url.path), 'root_path': '', 'scheme': 'https',
              'query_string': url.query.encode(),
              'headers': [(k.lower().encode(), v.encode()) for k, v in data.get('headers', {}).items()]}
 
@@ -164,6 +181,13 @@ async def request(raw):
         return {'type': 'http.request', 'body': body, 'more_body': False}
 
     try:
+        if access and access.get('canWrite') is False and method != 'GET':
+            raise HTTPException(403, '此账号只能查看，不能修改、排班或导入资料')
+        if access and not access['admin']:
+            parts = url.path.split('/')
+            if url.path not in ('/api/groups', '/api/groups/select') and (
+                    len(parts) < 4 or parts[1:3] != ['api', 'groups'] or parts[3] not in access['groups']):
+                raise HTTPException(403, '账号只能操作所属班组')
         # Runs use the same Workbench pipeline and RunControl validator without
         # Python threads; the JS coordinator owns polling and stop requests.
         if data.get('run'):
@@ -193,6 +217,12 @@ async def request(raw):
                 break
             else:
                 raise HTTPException(404, '接口不存在')
+        if access and access.get('canWrite') is False:
+            # Existing snapshot/export projections may normalize defaults. A
+            # viewer can consume those projections, never adopt their writes.
+            store.documents = deepcopy(data.get('documents'))
+        elif original is not None:
+            groups.check_changes(original)
         if isinstance(result, Response):
             response = {'status': result.status_code, 'headers': dict(result.headers),
                         'body': base64.b64encode(result.body).decode()}
@@ -201,7 +231,11 @@ async def request(raw):
     except HTTPException as error:
         response = _json_response(error.status_code, {'detail': error.detail})
     except (ValueError, KeyError, TypeError) as error:
+        if original is not None:
+            store.documents = original
         response = _json_response(422, {'detail': str(error)})
+    if access and access.get('canWrite') is False:
+        store.documents = deepcopy(data.get('documents'))
     return json.dumps({'response': response, 'documents': store.documents}, ensure_ascii=False)
 
 

@@ -101,7 +101,7 @@ class FlightTimingTests(unittest.TestCase):
             other=Workbench(Path(directory)/'empty.db')
             migrated=other.execute(0,'import-complete-configuration',payload)
             saved=next(p for p in other.backup()['state']['plans'].values() if p['day']['serviceDate']==configuration()['day']['serviceDate'])
-            self.assertEqual(timing(70),next(r for r in saved['day']['roleConfigs'] if r['roleName']=='登机核验')['flightTimings']['CX937'])
+            self.assertEqual(timing(85),next(r for r in saved['day']['roleConfigs'] if r['roleName']=='登机核验')['flightTimings']['CX937'])
             third=Workbench(Path(directory)/'restore.db')
             third.restore(0,other.backup())
             self.assertEqual(other.backup()['state']['configuration'],third.backup()['state']['configuration'])
@@ -136,7 +136,7 @@ class FlightTimingTests(unittest.TestCase):
             state = work.execute(state['revision'], 'save-role-timings', {'roles':[
                 dict(roleName='登机核验', flightNo='CX937', relativeTiming=timing(80)),
                 dict(roleName='登机核验', relativeTiming=timing(40))]})
-            self.assertEqual(old, state['plans'][pid])
+            self.assertEqual(old['adopted'], state['plans'][pid]['adopted'])
             role = next(r for r in state['configuration']['roleConfigs'] if r['roleName']=='登机核验')
             self.assertEqual(timing(80), role['flightTimings']['CX937'])
             before = work.backup()

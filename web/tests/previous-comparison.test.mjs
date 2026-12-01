@@ -24,14 +24,16 @@ function fixture() {
 
 function comparison({state,current}) {return scheduleExtras(state,current,current.schedule).split('<section id="previous-comparison"')[1];}
 
-test('上班对照按上一正式航班完整展开岗位/人员双列，显示航班时间和轮换姓名',()=>{
+test('上班对照岗位只在最左出现一次，每航班一列保留时间与轮换姓名',()=>{
   const f=fixture(),before=structuredClone(f),markup=comparison(f);
   assert.match(markup,/上一班班表/);
   assert.match(markup,/2026-11-05/);
   assert.match(markup,/<table[^>]*class="[^"]*previous-schedule-grid/);
-  assert.match(markup,/colspan="2"[^>]*>[\s\S]*CX937/);
+  assert.match(markup,/>岗位<\/th>[\s\S]*CX937/);
   assert.match(markup,/次日00:10–次日01:10/);
-  assert.match(markup,/>岗位<\/th><th[^>]*>人员<\/th>/);
+  assert.equal((markup.match(/class="previous-role"/g) ?? []).length,3);
+  assert.equal((markup.match(/>岗位<\/th>/g) ?? []).length,1);
+  assert.doesNotMatch(markup,/colspan="2"/);
   assert.match(markup,/甲[\s\S]*乙/);
   assert.match(markup,/待安排/);
   assert.match(markup,/previous-cell-vacancy/);
@@ -72,7 +74,7 @@ test('归档有独立支援安排时保留支援列及原人员，不冒作航�
   assert.match(markup,/>甲<\/td>/);
 });
 
-test('上班班表真实Chrome：宽窄屏按航班双列、只读、横向滚动且不串入主表', {timeout:60000}, async t=>{
+test('上班班表真实Chrome：宽窄屏统一左侧岗位列、只读、横向滚动且不串入主表', {timeout:60000}, async t=>{
   const repo=fileURLToPath(new URL('../../',import.meta.url)),temporary=join(repo,'.tmp');
   await mkdir(temporary,{recursive:true});const directory=await mkdtemp(join(temporary,'previous-board-ui-'));
   const chrome=[process.env.GATE_TEST_BROWSER,'C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p=>p&&existsSync(p));assert.ok(chrome);
@@ -93,8 +95,8 @@ test('上班班表真实Chrome：宽窄屏按航班双列、只读、横向滚�
   await until(()=>evaluate('!!document.querySelector(".previous-schedule-grid")'),'上一班班表加载');
   for(const width of [1440,390]) {
     await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
-    assert.deepEqual(await evaluate('[...document.querySelectorAll(".previous-schedule-grid thead tr:first-child th")].map(el=>el.colSpan)'),[2,2]);
-    assert.equal(await evaluate('document.querySelectorAll(".previous-schedule-grid tbody tr:first-child>*").length'),4);
+    assert.deepEqual(await evaluate('[...document.querySelectorAll(".previous-schedule-grid thead tr:first-child th")].map(el=>el.colSpan)'),[1,1,1]);
+    assert.equal(await evaluate('document.querySelectorAll(".previous-schedule-grid tbody tr:first-child>*").length'),3);
     assert.ok(await evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),'页面不被班表撑宽');
     assert.equal(await evaluate('document.querySelectorAll("#previous-comparison button,#previous-comparison [contenteditable],#previous-comparison [draggable],#previous-comparison .wb-matrix").length'),0);
     if(width===390) {

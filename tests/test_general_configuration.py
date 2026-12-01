@@ -1,3 +1,4 @@
+from tests.current_schedule_assertions import archives
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -55,7 +56,7 @@ class GeneralConfigurationTests(unittest.TestCase):
         self.command('save-flight-template',first)
         state=self.wb.snapshot()
         self.assertEqual(second,next(f for f in state['flightLibrary'] if f['flightNo']==second['flightNo']))
-        self.assertEqual(before,self.wb.backup()['state']['plans'])
+        self.assertEqual(archives(before),archives(self.wb.backup()['state']['plans']))
         self.command('add-template-role',{'flightNo':first['flightNo'],'roleName':'自定义服务岗'})
         self.command('save-role',{'roleName':'自定义服务岗','requiredCount':1,'workMode':'boarding','concurrent':False,'qualifiedMemberIds':[p['id'] for p in self.wb.snapshot()['people']]})
         self.command('save-role',{'roleName':'接机1','requiredCount':2,'workMode':'arrival','concurrent':False})

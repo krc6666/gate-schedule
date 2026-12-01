@@ -31,6 +31,9 @@ def _infeasibility_diagnostics(scenario: Scenario) -> tuple[str, ...]:
     if scenario.flight_count_gap is not None:
         exemption = "，分队长不参与比较" if scenario.balance_exempt_team_leaders else ""
         messages.append(f"当天参与航班数最大差距上限为{scenario.flight_count_gap}，参加比较人员（含0班）均须满足{exemption}；请核对差距设置、人员资格和固定安排")
+    for row in scenario.daily_role_limits or ():
+        if row['enabled']:
+            messages.append(f"{row['roleName']}每人每天最多担任{row['maxCount']}次；请核对固定人员、当天出勤与其他规则能否同时满足，不能自动突破每日上限")
     return tuple(messages) or ("任务的时间、资格、锁定和人数约束组合后无可行解",)
 
 
@@ -93,7 +96,7 @@ def _priority_costs(model, scenario, variables, previous_roles, priority_counts,
     return (sum(repeats), repeat_bound), (sum(monthly), monthly_bound), (sum(previous), previous_bound)
 
 
-def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=False, previous_roles=frozenset(), handoff_preferences=(), priority_counts=None, control=None, relaxed_settings=None, relaxed_counts=None, duty_member_id=None, duty_preferences=()) -> SolveResult:
+def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=False, previous_roles=frozenset(), handoff_preferences=(), priority_counts=None, control=None, relaxed_settings=None, relaxed_counts=None, duty_member_ids=(), duty_preferences=()) -> SolveResult:
     started = monotonic()
     from .domain import duty_evening_task_groups
     duty_groups = duty_evening_task_groups(scenario, duty_preferences)
@@ -124,19 +127,19 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
             raise ValueError('月度轻松班次历史次数须为0至31的整数')
         people = [m for m in scenario.members if member_available(m) and not m.team_leader and m.status == '正常']
         needs_balance = any(relaxed_settings[k + 'BalanceEnabled'] and len({relaxed_counts.get((m.id, k), 0)
-            for m in people if k != 'earlyDeparture' or m.id != duty_member_id}) > 1
+            for m in people if k != 'earlyDeparture' or m.id not in duty_member_ids}) > 1
             for k in ('earlyDeparture', 'afternoonRest'))
         if needs_balance:
             baseline = solve(scenario, min(1.5, time_limit_seconds / 2), allow_partial=allow_partial,
                 previous_roles=previous_roles, handoff_preferences=legacy_handoff_preferences,
-                priority_counts=priority_counts, control=control, duty_member_id=duty_member_id, duty_preferences=duty_preferences)
+                priority_counts=priority_counts, control=control, duty_member_ids=duty_member_ids, duty_preferences=duty_preferences)
             if baseline.status not in ('OPTIMAL', 'FEASIBLE'):
                 # No opportunity budget exists yet; give the original model
                 # the remaining budget, without inventing empty-day rest.
                 return solve(scenario, max(.01, time_limit_seconds - (monotonic() - started)),
                     allow_partial=allow_partial, previous_roles=previous_roles,
                     handoff_preferences=legacy_handoff_preferences, priority_counts=priority_counts, control=control,
-                    duty_member_id=duty_member_id, duty_preferences=duty_preferences)
+                    duty_member_ids=duty_member_ids, duty_preferences=duty_preferences)
             if control and control.stopped.is_set():
                 return baseline
 
@@ -160,6 +163,21 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
                    if (member.id, task.id) in variables and flight.id in task_flight_ids(task)]
         model.add(sum(choices) >= 1)
     coverage_groups = coverage_task_groups(scenario) if allow_partial else ()
+    from .domain import daily_role_duty_groups
+    for row in scenario.daily_role_limits or ():
+        if not row['enabled']:
+            continue
+        groups = daily_role_duty_groups(scenario, row['roleName'])
+        for member in scenario.members:
+            duties = []
+            for index, ids in enumerate(groups):
+                choices = [variables[member.id, t] for t in ids if (member.id, t) in variables]
+                if not choices:
+                    continue
+                present = model.new_bool_var(f'daily_role_{row["roleName"]}_{member.id}_{index}')
+                model.add_max_equality(present, choices)
+                duties.append(present)
+            model.add(sum(duties) <= min(row['maxCount'], len(groups)))
     for task in scenario.tasks:
         candidates = [variable for (member_id, task_id), variable in variables.items() if task_id == task.id]
         if allow_partial:
@@ -368,7 +386,7 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
             half_rest_costs.append((sum(terms), bound))
     from .relaxed_shift_balance import relaxed_shift_costs
     rest_costs = relaxed_shift_costs(model, scenario, variables, relaxed_settings,
-                                   relaxed_counts or {}, duty_member_id, baseline.assignments) if baseline else ()
+                                   relaxed_counts or {}, duty_member_ids, baseline.assignments) if baseline else ()
     priority_costs = (*half_rest_costs, *rest_costs, *scarce_costs, *priority_costs)
     # The owner-configured first choice wins before the second, rather than
     # adding ranks and trading one first choice for several lower choices.
@@ -399,15 +417,22 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
         priority_costs = ((sum(leader_choices), len(leader_choices)), *priority_costs)
     # Reward only the best matched alternative, never accumulate rewards for
     # taking all listed jobs. Coverage remains above this soft preference.
-    if duty_member_id and duty_groups:
+    if duty_member_ids and duty_groups:
         bound = len(duty_groups)
-        choices = [rank + bound * (1 - variables[duty_member_id, task_id])
-            for rank, (_, task_ids) in enumerate(duty_groups) for task_id in task_ids
-            if (duty_member_id, task_id) in variables]
-        if choices:
-            best = model.new_int_var(0, bound, 'duty_evening_best_rank')
-            model.add_min_equality(best, [bound, *choices])
-            priority_costs = ((best, bound), *priority_costs)
+        ranks=[];missing=[]
+        for member_id in duty_member_ids:
+            choices = [rank + bound * (1 - variables[member_id, task_id])
+                for rank, (_, task_ids) in enumerate(duty_groups) for task_id in task_ids
+                if (member_id, task_id) in variables]
+            if choices:
+                best = model.new_int_var(0, bound, f'duty_evening_best_rank/{member_id}')
+                model.add_min_equality(best, [bound, *choices]);ranks.append(best)
+                unmatched=model.new_bool_var(f'duty_evening_unmatched/{member_id}')
+                model.add(best>=bound*unmatched)
+                model.add(best<=bound-1+unmatched);missing.append(unmatched)
+        if ranks:
+            # Give both people a chance before preferring earlier alternatives.
+            priority_costs = ((sum(missing),len(missing)), (sum(ranks),bound*len(ranks)), *priority_costs)
     # Domain owns dedicated/flight-end/role ordering, including shared tasks.
     ordinary_groups, leave_empty_groups = coverage_optimization_groups(scenario) if allow_partial else ((), ())
     def coverage_costs(groups):

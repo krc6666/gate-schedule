@@ -1,3 +1,4 @@
+from tests.current_schedule_assertions import archives
 import unittest
 from dataclasses import replace
 from threading import Event
@@ -138,7 +139,7 @@ class ParityTests(unittest.TestCase):
         for number in ("AK151", "KE166"):
             self.command("save-flight-template", {"flightNo": number, "windowStart": "10:00", "windowEnd": "11:00", "roles": [{"roleName": "接机1", "requiredCount": 1}]})
         self.command("copy-flight-roles", {"sourceNo": "AK151", "targetNos": ["KE166"]})
-        self.assertEqual(before, self.workspace.backup()["state"]["plans"])
+        self.assertEqual(archives(before), archives(self.workspace.backup()["state"]["plans"]))
         exported = self.workspace.export_complete_configuration(plan_id)
         data = import_complete_configuration(exported)
         library = self.workspace.snapshot()["flightLibrary"]

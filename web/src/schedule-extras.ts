@@ -1,5 +1,6 @@
 import { html, needsRedWarning, type State, type Plan, type Schedule, type DisplayPreferences } from "./workbench-model";
 import { flightHeader } from "./schedule-layout";
+import { personnelNumbers } from "./schedule-personnel";
 
 const controlIcon = (name: "minus" | "plus" | "reset" | "zoomIn" | "zoomOut") => {
   const path: Record<typeof name, string> = {
@@ -18,7 +19,7 @@ function previousBoard(previous: Plan): string {
   const columns = [...schedule.flights.map(f => f.flightNo), ...(Object.values(schedule.matrix).some(cells => cells["支援"]?.length) ? ["支援"] : [])];
   const roles = [...new Set([...(day?.roleNames ?? []), ...Object.keys(schedule.matrix)])];
   if (!columns.length || !roles.length) return '<p class="text-muted previous-empty">上一班归档尚无航班岗位记录。</p>';
-  const rows = roles.map(role => `<tr>${columns.map(column => {
+  const rows = roles.map(role => `<tr><th scope="row" class="previous-role">${html(role)}</th>${columns.map(column => {
     const segments = schedule.matrix[role]?.[column] ?? [];
     const cell = day?.cells.find(c => c.roleName === role && c.flightNo === column);
     const pending = cell && previous.formalCellDrafts?.[cell.id];
@@ -30,9 +31,9 @@ function previousBoard(previous: Plan): string {
     const issues = (previous.formalIssues ?? []).filter(issue => (!!cell && issue.taskId === cell.id) || segments.some(s => s.task_id === issue.taskId || issue.relatedTaskIds?.includes(s.task_id)));
     const conflict = issues.some(issue => needsRedWarning(issue, schedule));
     const vacancy = issues.some(issue => issue.code === "coverage_shortfall" || issue.severity === 'warning');
-    return `<th scope="row" class="previous-role">${html(role)}</th><td class="previous-person${conflict ? " previous-cell-conflict" : vacancy ? " previous-cell-vacancy" : ""}" title="${html(issues.map(i => i.message).join("；"))}">${html(text)}${issues.length ? '<span class="previous-warning" aria-label="归档问题"> !</span>' : ""}</td>`;
+    return `<td class="previous-person${conflict ? " previous-cell-conflict" : vacancy ? " previous-cell-vacancy" : ""}" title="${html(issues.map(i => i.message).join("；"))}">${html(text)}${issues.length ? '<span class="previous-warning" aria-label="归档问题"> !</span>' : ""}</td>`;
   }).join("")}</tr>`).join("");
-  return `<div class="wb-scroll previous-board" tabindex="0" role="region" aria-label="上一班完整班表，可横向滚动"><table class="previous-schedule-grid" style="min-width:${Math.max(260, columns.length * 220)}px"><caption class="visually-hidden">${html(day?.serviceDate ?? previous.day.serviceDate)} 上一班班表</caption><colgroup>${columns.map(() => '<col class="previous-role-column"><col class="previous-person-column">').join("")}</colgroup><thead><tr>${columns.map(column => `<th scope="colgroup" colspan="2">${flightHeader(column, schedule.flights)}</th>`).join("")}</tr><tr>${columns.map(() => '<th scope="col">岗位</th><th scope="col">人员</th>').join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="wb-scroll previous-board" tabindex="0" role="region" aria-label="上一班完整班表，可横向滚动"><table class="previous-schedule-grid" style="min-width:${Math.max(420, 140 + columns.length * 150)}px"><caption class="visually-hidden">${html(day?.serviceDate ?? previous.day.serviceDate)} 上一班班表</caption><colgroup><col class="previous-role-column">${columns.map(() => '<col class="previous-person-column">').join("")}</colgroup><thead><tr><th scope="col">岗位</th>${columns.map(column => `<th scope="col">${flightHeader(column, schedule.flights)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 function previousComparison(previous: Plan | undefined): string {
@@ -42,10 +43,11 @@ export function scheduleExtras(state: State, p: Plan, schedule: Schedule | null)
   if (!schedule) return "";
   const previous = Object.values(state.plans).filter(other => other.day.serviceDate < p.day.serviceDate && other.formalSchedule)
     .sort((a,b)=>b.day.serviceDate.localeCompare(a.day.serviceDate) || b.id.localeCompare(a.id))[0];
+  const numbers = personnelNumbers(schedule);
   const rows = (schedule.memberFlights ?? []).map(member =>
-    `<tr><th><button class="issue-jump" data-highlight-person="${html(member.memberId)}">${html(member.memberName)}</button></th><td>${member.count}</td><td>${html(member.flightNos.join("、") || "尚无安排")}</td></tr>`
+    `<tr data-personnel-member="${html(member.memberId)}"><td class="personnel-number" ${numbers.has(member.memberId) ? `data-personnel-number="${numbers.get(member.memberId)}"` : ''}>${numbers.get(member.memberId) ?? '—'}</td><th><button class="issue-jump" data-highlight-person="${html(member.memberId)}">${html(member.memberName)}</button></th><td>${member.count}</td><td>${html(member.flightNos.join("、") || "尚无安排")}</td></tr>`
   );
-  return `<details id="schedule-display-settings" class="sheet-zoom"><summary class="btn btn-sm btn-outline-secondary">显示</summary><div class="schedule-display-menu"><div class="schedule-size-control" role="group" aria-label="表格缩放"><span>表格缩放</span><button type="button" data-display-adjust="zoom:-10" title="缩小排班表" aria-label="缩小排班表">${controlIcon("zoomOut")}</button><output data-display-value="zoom" aria-label="当前表格比例">100%</output><button type="button" data-display-adjust="zoom:reset" title="恢复表格大小100%" aria-label="恢复表格大小100%">${controlIcon("reset")}</button><button type="button" data-display-adjust="zoom:+10" title="放大排班表" aria-label="放大排班表">${controlIcon("zoomIn")}</button></div><div class="schedule-size-control" role="group" aria-label="格内字体"><span>格内字体</span><button type="button" data-display-adjust="cellSize:-10" title="缩小格内字体" aria-label="缩小格内字体">${controlIcon("minus")}</button><output data-display-value="cellSize" aria-label="当前格内字体比例">100%</output><button type="button" data-display-adjust="cellSize:reset" title="恢复格内字体100%" aria-label="恢复格内字体100%">${controlIcon("reset")}</button><button type="button" data-display-adjust="cellSize:+10" title="放大格内字体" aria-label="放大格内字体">${controlIcon("plus")}</button></div></div></details><section id="people-overview" class="wb-card"><h3 class="schedule-panel-heading">人员安排概览（${schedule.members.length}人）</h3><p class="text-muted">同一航班只统计一次；点击姓名定位原班表。</p><div class="wb-scroll"><table class="wb-table"><thead><tr><th>姓名</th><th>航班数</th><th>参与航班</th></tr></thead><tbody>${rows.join("")}</tbody></table></div></section>${previousComparison(previous)}`;
+  return `<details id="schedule-display-settings" class="sheet-zoom"><summary class="btn btn-sm btn-outline-secondary">显示</summary><div class="schedule-display-menu"><div class="schedule-size-control" role="group" aria-label="表格缩放"><span>表格缩放</span><button type="button" data-display-adjust="zoom:-10" title="缩小排班表" aria-label="缩小排班表">${controlIcon("zoomOut")}</button><output data-display-value="zoom" aria-label="当前表格比例">100%</output><button type="button" data-display-adjust="zoom:reset" title="恢复表格大小100%" aria-label="恢复表格大小100%">${controlIcon("reset")}</button><button type="button" data-display-adjust="zoom:+10" title="放大排班表" aria-label="放大排班表">${controlIcon("zoomIn")}</button></div><div class="schedule-size-control" role="group" aria-label="格内字体"><span>格内字体</span><button type="button" data-display-adjust="cellSize:-10" title="缩小格内字体" aria-label="缩小格内字体">${controlIcon("minus")}</button><output data-display-value="cellSize" aria-label="当前格内字体比例">100%</output><button type="button" data-display-adjust="cellSize:reset" title="恢复格内字体100%" aria-label="恢复格内字体100%">${controlIcon("reset")}</button><button type="button" data-display-adjust="cellSize:+10" title="放大格内字体" aria-label="放大格内字体">${controlIcon("plus")}</button></div></div></details><section id="people-overview" class="wb-card"><h3 class="schedule-panel-heading">人员安排概览（${schedule.members.length}人）</h3><p class="text-muted">同一航班只统计一次；点击姓名定位原班表。</p><div class="wb-scroll"><table class="wb-table"><thead><tr><th>编号</th><th>姓名</th><th>航班数</th><th>参与航班</th></tr></thead><tbody>${rows.join("")}</tbody></table></div></section>${previousComparison(previous)}`;
 }
 export function bindScheduleExtras(root: HTMLElement, preferences: DisplayPreferences, save: (preferences: DisplayPreferences) => void): void {
   const zoomControl = root.querySelector(".sheet-zoom");

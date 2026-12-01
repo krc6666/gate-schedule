@@ -1,3 +1,4 @@
+from tests.current_schedule_assertions import archives
 from copy import deepcopy
 from pathlib import Path
 import tempfile
@@ -61,7 +62,7 @@ class AddTemplateRoleTests(unittest.TestCase):
         self.assertEqual({**source, "roleName": "督导2"}, self.role("督导2", state))
         self.assertEqual(2, next(r["requiredCount"] for r in flight["roles"] if r["roleName"] == "督导2"))
         self.assertEqual(second_before, self.template(self.second_no, state))
-        self.assertEqual(before["plans"], self.workspace.backup()["state"]["plans"])
+        self.assertEqual(archives(before["plans"]), archives(self.workspace.backup()["state"]["plans"]))
         for person in state["people"]:
             self.assertEqual("督导" in person["eligibleRoleNames"], "督导2" in person["eligibleRoleNames"])
         disabled = next(p for p in state["people"] if p["name"] == "停用督导测试人员")
@@ -143,7 +144,7 @@ class AddTemplateRoleTests(unittest.TestCase):
         self.assertNotIn("督导2", self.template(state=state)["roleNames"])
         self.assertEqual(before["configuration"], state["configuration"])
         self.assertEqual(before["people"], state["people"])
-        self.assertEqual(before["plans"], self.workspace.backup()["state"]["plans"])
+        self.assertEqual(archives(before["plans"]), archives(self.workspace.backup()["state"]["plans"]))
 
     def test_new_custom_name_without_source_stays_unconfigured_and_unqualified(self):
         state = self.command("add-template-role", {"flightNo": self.first_no, "roleName": "自定义新增岗位"})
@@ -193,7 +194,7 @@ class AddTemplateRoleTests(unittest.TestCase):
         flight = self.template()
         flight["roles"] = [{**r, "requiredCount": 1} if r["roleName"] == "督导2" else r for r in flight["roles"]]
         self.command("save-flight-template", flight)
-        self.assertEqual(old_plans, self.workspace.backup()["state"]["plans"])
+        self.assertEqual(archives(old_plans), archives(self.workspace.backup()["state"]["plans"]))
         self.assertEqual(other_flight, self.template(self.second_no))
 
         payload = import_complete_configuration(self.workspace.export_complete_configuration(self.plan_id))
@@ -231,7 +232,7 @@ class AddTemplateRoleTests(unittest.TestCase):
         assignments = {role: {a["memberId"] for a in plan["draft"] if a["taskId"] == task["id"]}
                        for role, task in tasks.items()}
         self.assertTrue(assignments["督导2"] <= assignments["接机1"], "新增督导行保留兼任性质，能与接机同时安排")
-        self.assertEqual(old_plans, self.workspace.backup()["state"]["plans"])
+        self.assertEqual(archives(old_plans), archives(self.workspace.backup()["state"]["plans"]))
 
 
 if __name__ == "__main__":

@@ -180,7 +180,7 @@ class BrowserRuntimeTests(unittest.TestCase):
                         for key in ('active', 'teamLeader', 'eligibleRoleNames'):
                             self.assertEqual(person.get(key, False), restored_person.get(key, False), key)
                     for identity, old_plan in before['plans'].items():
-                        self.assertEqual(old_plan, restarted['plans'][identity])
+                        self.assertEqual(old_plan['adopted'], restarted['plans'][identity]['adopted'])
                     source_day = before['plans'][before['selectedPlanId']]
                     current = restarted['plans'][restarted['selectedPlanId']]
                     self.assertEqual(source_day['day']['remarksReviewed'], current['day']['remarksReviewed'])

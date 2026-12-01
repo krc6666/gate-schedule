@@ -29,6 +29,7 @@ def generation_context(state, plan):
         '人员与资质': sorted(people, key=lambda p: p['id']),
         '接续兼职': state['handoffPreferences'],
         '专岗支援阈值': state.get('dedicatedSupportThreshold', dedicated_support_threshold()),
+        '每日岗位次数上限': state.get('dailyRoleLimits', []),
         '大件与岗位限制': state.get('workRules', empty_work_rules()),
         '保岗与均衡': [state['balanceSettings'], state['teamLeaderSettings'],
                       state['halfRestSettings'], {k:v for k,v in state['relaxedShiftSettings'].items() if k != 'statisticsFlightNos'}, state['dutyRoster']],
@@ -44,7 +45,8 @@ def configuration_status(state, plan):
         return {'stale': legacy, 'changed': ['旧班表尚未核对当前设置'] if legacy else []}
     current = generation_context(state, plan)
     changed = [name for name, value in current['categories'].items()
-               if baseline.get('version') != current['version'] or baseline['categories'].get(name) != value]
+               if baseline.get('version') != current['version']
+               or baseline['categories'].get(name, _digest([]) if name == '每日岗位次数上限' else None) != value]
     return {'stale': bool(changed), 'changed': changed}
 
 

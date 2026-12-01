@@ -12,18 +12,47 @@ FLOW_FLIGHT_SCOPE_LABELS = {**{label:scope for scope,label in FLOW_FLIGHT_SCOPES
     '重叠且晚结束的其他航班':'later-overlap','重叠且早结束的其他航班':'earlier-overlap'}
 
 
+DUTY_SLOT_COUNT = 2
+STANDBY_SLOT_COUNT = 2
+
+
+def duty_members(record):
+    """Read a roster/archive's own duty facts; legacy archives stay single-person."""
+    if 'dutyMemberIds' in record:
+        return tuple(i for i in record['dutyMemberIds'] if i is not None)
+    identity = record.get('dutyMemberId')
+    return (identity,) if identity is not None else ()
+
+
+def normalize_duty_roster(value):
+    """Explicit read upgrade only: preserve old manual duty and standby, add a vacancy."""
+    from copy import deepcopy
+    result = deepcopy(value)
+    if isinstance(result, dict) and isinstance(result.get('overrides'), list):
+        for row in result['overrides']:
+            if isinstance(row, dict) and set(row) == {'date', 'dutyMemberId', 'standbyMemberIds'}:
+                row['dutyMemberIds'] = [row.pop('dutyMemberId'), None]
+    return result
+
+
 def validate_duty_roster(value, member_ids=None):
     """Portable monthly roster inputs. Leave/status is checked on resolved rows."""
     from datetime import date
     from copy import deepcopy
     fields = {"enabled", "anchorDate", "dutyMemberIds", "standbyMemberIds", "overrides"}
-    if not isinstance(value, dict) or not fields <= set(value) or set(value) - fields - {'eveningPreferences'} or type(value["enabled"]) is not bool:
+    if not isinstance(value, dict) or not fields <= set(value) or set(value) - fields - {'eveningPreferences', 'monthAnchors'} or type(value["enabled"]) is not bool:
         raise ValueError("值班备勤设置字段不完整")
     def iso(text):
         if not isinstance(text, str) or date.fromisoformat(text).isoformat() != text:
             raise ValueError("轮值日期必须为YYYY-MM-DD")
         return date.fromisoformat(text)
     anchor = iso(value["anchorDate"])
+    months = value.get('monthAnchors', {})
+    if not isinstance(months, dict):
+        raise ValueError('按月工作班日期必须为月份与本月日期的对应表')
+    for month, reference in months.items():
+        if not isinstance(month, str) or len(month) != 7 or iso(reference).strftime('%Y-%m') != month:
+            raise ValueError('按月工作班日期必须属于对应月份')
     for key in ("dutyMemberIds", "standbyMemberIds"):
         ids = value[key]
         if not isinstance(ids, list) or any(not isinstance(i, str) or not i for i in ids) or len(ids) != len(set(ids)) or member_ids is not None and set(ids)-set(member_ids):
@@ -33,35 +62,48 @@ def validate_duty_roster(value, member_ids=None):
         raise ValueError("人工轮值必须为列表")
     seen = set()
     for row in rows:
-        if not isinstance(row, dict) or set(row) != {"date", "dutyMemberId", "standbyMemberIds"}:
-            raise ValueError("人工轮值字段无效")
+        if not isinstance(row, dict) or set(row) != {"date", "dutyMemberIds", "standbyMemberIds"}:
+            raise ValueError("人工轮值须保留两名值班位置，请刷新页面或使用新版轮值预览")
         day = iso(row["date"])
-        if row["date"] in seen or (day-anchor).days % 2:
+        # A realigned month keeps old manual rows on their original dates.
+        # Only update_slot can create a current row, using resolved work dates.
+        if row["date"] in seen or (row['date'][:7] not in months and (day-anchor).days % 2):
             raise ValueError("轮值日期重复或不属于基准工作班，请先恢复相关人工安排")
         seen.add(row["date"])
         standby = row["standbyMemberIds"]
-        if not isinstance(standby, list) or len(standby) != 2:
+        if not isinstance(standby, list) or len(standby) != STANDBY_SLOT_COUNT:
             raise ValueError("每班必须保留两个次日备勤位置")
-        ids = [row["dutyMemberId"], *standby]
+        duty = row['dutyMemberIds']
+        if not isinstance(duty, list) or len(duty) != DUTY_SLOT_COUNT:
+            raise ValueError('每班必须保留两个值班位置')
+        ids = [*duty, *standby]
         if any(i is not None and (not isinstance(i, str) or not i) for i in ids):
             raise ValueError("轮值人员ID无效")
         occupied = [i for i in ids if i is not None]
         if len(occupied) != len(set(occupied)) or member_ids is not None and set(occupied)-set(member_ids):
-            raise ValueError("值班与两名备勤不能重复或引用未知人员")
+            raise ValueError("两名值班与两名备勤不能重复或引用未知人员")
     validate_duty_evening_preferences(value.get('eveningPreferences', []))
     return deepcopy(value)
 
 
+def duty_month_anchor(settings, month):
+    """One month can follow its actual work date without changing other months."""
+    return settings.get('monthAnchors', {}).get(month, settings['anchorDate'])
+
+
 def validate_duty_evening_preferences(value):
-    """Ordered alternatives for one duty member, never mandatory assignments."""
+    """Ordered alternatives for each duty member, never mandatory assignments."""
     if not isinstance(value, (list, tuple)):
         raise ValueError('值班晚间岗位优先项必须为列表')
     seen = set()
     for row in value:
         if not isinstance(row, dict) or set(row) != {'flightNo', 'roleName', 'enabled'}:
             raise ValueError('值班晚间岗位优先项字段无效')
-        if type(row['enabled']) is not bool or any(not isinstance(row[k], str) or not row[k].strip() or row[k] != row[k].strip() for k in ('flightNo', 'roleName')):
-            raise ValueError('值班晚间岗位须填写完整航班号、岗位及启用状态')
+        if (type(row['enabled']) is not bool
+                or not isinstance(row['flightNo'], str) or not row['flightNo'].strip()
+                or row['flightNo'] != row['flightNo'].strip()
+                or not isinstance(row['roleName'], str) or row['roleName'] != row['roleName'].strip()):
+            raise ValueError('值班晚间岗位须填写完整航班号、有效岗位及启用状态；岗位留空表示任意岗位')
         key = (row['flightNo'].upper(), row['roleName'])
         if key in seen:
             raise ValueError('值班晚间岗位优先项重复')
@@ -78,7 +120,8 @@ def duty_evening_task_groups(scenario, preferences):
     validate_duty_evening_preferences(preferences)
     flight_nos = {f.id: f.flight_no.upper() for f in scenario.flights}
     return tuple((row, tuple(t.id for t in scenario.tasks if t.required_count > 0
-        and t.role_id == row['roleName'] and any(flight_nos.get(f) == row['flightNo'].upper() for f in task_flight_ids(t))))
+        and (not row['roleName'] or t.role_id == row['roleName'])
+        and any(flight_nos.get(f) == row['flightNo'].upper() for f in task_flight_ids(t))))
         for row in preferences if row['enabled'])
 
 
@@ -181,7 +224,7 @@ def relaxed_shift_task_groups(scenario, settings):
     }
 
 
-def relaxed_shift_facts(scenario, assignments, settings, duty_member_id=None):
+def relaxed_shift_facts(scenario, assignments, settings, duty_member_ids=()):
     """One fact per regular person/day from assigned flight tasks, never attendance alone."""
     settings = validate_relaxed_shift_settings(settings)
     work_tasks, blockers = relaxed_shift_task_groups(scenario, settings)
@@ -210,7 +253,7 @@ def relaxed_shift_facts(scenario, assignments, settings, duty_member_id=None):
             'afternoonOff': afternoon_off,
             'afternoonFree': not afternoon_off and not any(t.id in blockers['afternoonRest'] for t in work)
                 and any(t.start >= parse_minutes(settings['afternoonRestEndTime']) for t in work),
-            'earlyDeparture': member.id != duty_member_id and not any(t.id in blockers['earlyDeparture'] for t in work),
+            'earlyDeparture': member.id not in duty_member_ids and not any(t.id in blockers['earlyDeparture'] for t in work),
             'afternoonRest': not any(t.id in blockers['afternoonRest'] for t in work),
             'lateFlightNos': late})
     return result
@@ -622,6 +665,7 @@ class Scenario:
     dedicated_support_threshold: int | None = None
     # Internal rule version; historical snapshots keep their original contract.
     dedicated_support_retention: bool = False
+    daily_role_limits: tuple[dict, ...] | None = None
 
 
 @dataclass(frozen=True, order=True)
@@ -931,6 +975,65 @@ def member_role_flight_counts(scenario: Scenario, assignments, role_ids=None) ->
         if key in result:
             result[key].add(flight_id)
     return {key: len(flights) for key, flights in result.items()}
+
+
+def validate_daily_role_limits(items, role_names=None):
+    if not isinstance(items, list):
+        raise ValueError('每日岗位次数上限必须为列表')
+    seen = set()
+    for row in items:
+        if not isinstance(row, dict) or set(row) != {'roleName', 'enabled', 'maxCount'}:
+            raise ValueError('每日岗位次数上限字段不完整或未知')
+        role = row['roleName']
+        if not isinstance(role, str) or not role.strip() or role != role.strip() or role in seen:
+            raise ValueError('每日岗位次数上限的岗位为空或重复')
+        if role_names is not None and role not in role_names:
+            raise ValueError('每日岗位次数上限引用未知岗位')
+        if type(row['enabled']) is not bool or type(row['maxCount']) is not int or row['maxCount'] < 1:
+            raise ValueError('每日岗位次数上限须填写启用开关和至少1次的整数')
+        seen.add(role)
+    return [dict(row) for row in items]
+
+
+def daily_role_duty_groups(scenario, role):
+    """One actual duty: split flight/role once; each shared task/rotation once."""
+    groups = {}
+    for task in scenario.tasks:
+        flights = task_flight_ids(task)
+        if task.role_id != role or not flights:
+            continue
+        key = ('task', task.id) if task.task_kind == 'rotation' or len(flights) > 1 else ('flight', flights[0])
+        groups.setdefault(key, []).append(task.id)
+    return tuple(tuple(ids) for ids in groups.values())
+
+
+def daily_role_limit_issues(scenario, assignments):
+    assigned = {(a.member_id, a.task_id) for a in assignments}
+    issues = []
+    for row in scenario.daily_role_limits or ():
+        if not row['enabled']:
+            continue
+        groups = daily_role_duty_groups(scenario, row['roleName'])
+        for member in scenario.members:
+            duties = [ids for ids in groups if any((member.id, t) in assigned for t in ids)]
+            if len(duties) > row['maxCount']:
+                related = tuple(t for ids in duties for t in ids if (member.id, t) in assigned)
+                issues.append(ValidationIssue('daily_role_limit_exceeded',
+                    f"{member.name}：{row['roleName']}当天已担任{len(duties)}次，超过每日上限{row['maxCount']}次",
+                    member_id=member.id, related_task_ids=related))
+    return issues
+
+
+def daily_role_limit_shortfall_reason(scenario, task, assignments):
+    row = next((r for r in scenario.daily_role_limits or () if r['enabled'] and r['roleName'] == task.role_id), None)
+    if row is None:
+        return None
+    eligible = [m for m in scenario.members if eligible_task_member(scenario, m, task)]
+    if not eligible:
+        return None
+    if all(any(i.member_id == m.id for i in daily_role_limit_issues(scenario, (*assignments, Assignment(task.id,m.id)))) for m in eligible):
+        return f"可用人员已达到{task.role_id}每日上限{row['maxCount']}次，不能重复补岗"
+    return None
 
 
 def member_flight_role_participation(scenario: Scenario, assignments) -> frozenset[tuple[str, str, str]]:

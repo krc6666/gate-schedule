@@ -12,7 +12,7 @@ class RunCancelled(WorkspaceError):
 
 
 class RunControl:
-    STEPS = ("准备排班资料", "检查输入与资格", "建立岗位与人员候选", "检查冲突、固定与轮换", "计算人员安排", "独立复查资格、冲突与缺口", "保存草稿与核对数据版本")
+    STEPS = ("准备排班资料", "检查输入与资格", "建立岗位与人员候选", "检查冲突、固定与轮换", "计算人员安排", "独立复查资格、冲突与缺口", "保存当前班表与核对数据版本")
 
     def __init__(self):
         self.lock = Lock()
@@ -59,7 +59,7 @@ class RunControl:
             if self.stopped.is_set() and not self.keep:
                 raise RunCancelled("计算已停止，原班表和日期保留")
             result = commit()
-            self.view.update(status="completed", stage="草稿已保存", revision=result["revision"])
+            self.view.update(status="completed", stage="当前班表已保存", revision=result["revision"])
             return result
 
     def progress(self):

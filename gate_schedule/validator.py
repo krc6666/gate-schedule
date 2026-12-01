@@ -12,6 +12,12 @@ from .domain import unfilled_task_release_reason
 
 def validate_scenario(scenario: Scenario) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
+    from .domain import validate_daily_role_limits
+    if scenario.daily_role_limits is not None:
+        try:
+            validate_daily_role_limits(list(scenario.daily_role_limits))
+        except (ValueError, TypeError) as error:
+            issues.append(ValidationIssue('invalid_daily_role_limits', str(error)))
     if type(scenario.dedicated_support_retention) is not bool:
         issues.append(ValidationIssue('invalid_dedicated_support_retention', '专岗留守规则版本须为布尔值'))
     if scenario.dedicated_support_threshold is not None:
@@ -164,10 +170,14 @@ def validate_scenario(scenario: Scenario) -> list[ValidationIssue]:
 
 def _validate_schedule_rules(scenario: Scenario, assignments: tuple[Assignment, ...]) -> list[ValidationIssue]:
     issues = validate_scenario(scenario)
+    if any(i.code == 'invalid_daily_role_limits' for i in issues):
+        return issues
     issues.extend(minimum_flight_issues(scenario, assignments))
     issues.extend(selected_flight_issues(scenario, assignments))
     from .domain import dedicated_support_retention_issues
     issues.extend(dedicated_support_retention_issues(scenario, assignments))
+    from .domain import daily_role_limit_issues
+    issues.extend(daily_role_limit_issues(scenario, assignments))
     tasks = {task.id: task for task in scenario.tasks}
     members = {member.id: member for member in scenario.members}
     flights = {flight.id: flight for flight in scenario.flights}
@@ -205,6 +215,8 @@ def _validate_schedule_rules(scenario: Scenario, assignments: tuple[Assignment, 
         assigned = assignments_by_task[task.id]
         if len(assigned) < task.required_count:
             reason = unfilled_task_release_reason(scenario, task, assignments)
+            from .domain import daily_role_limit_shortfall_reason
+            reason = daily_role_limit_shortfall_reason(scenario, task, assignments) or reason
             message = f"任务 {task.id} 缺少 {task.required_count - len(assigned)} 名内部人员"
             issues.append(ValidationIssue("coverage_shortfall", message + ('；' + reason if reason else ''), task.id))
         if len(assigned) > task.required_count:

@@ -1,3 +1,12 @@
+import {airlineFlowAcceptance} from './airline-flow-acceptance.mjs';
+import {personnelNumberingAcceptance} from './personnel-numbering-acceptance.mjs';
+import {excelLayoutAcceptance} from './excel-layout-acceptance.mjs';
+import {dutySummaryAcceptance} from './duty-summary-acceptance.mjs';
+import {roleColumnAcceptance} from './role-column-acceptance.mjs';
+import {currentScheduleAcceptance} from './current-schedule-acceptance.mjs';
+import {flightTemplateAcceptance} from './flight-template-acceptance.mjs';
+import {dailyRoleLimitsAcceptance} from './daily-role-limits-acceptance.mjs';
+import {dutyPersonnelAcceptance} from './duty-personnel-acceptance.mjs';
 import {dutyEveningAcceptance} from './duty-evening-acceptance.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
@@ -35,6 +44,7 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
     execFileSync(process.platform==='win32'?'npm.cmd':'npm',['run','build:cloud','--','--outDir','../build/cloud-mock'],{cwd:join(repo,'web'),env:{...process.env,VITE_SUPABASE_URL:'https://gate-cloud-test.invalid',VITE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test'},shell:process.platform==='win32',stdio:'pipe'});
   }
   let stored=null,revision=0,saves=0,mode='',release;
+  let scopeVersions={A:0,B:0,shared:0},scopeSynced=-1;
   if(process.env.GATE_TEST_CONTINUATION_SNAPSHOT){const snapshot=JSON.parse(await readFile(process.env.GATE_TEST_CONTINUATION_SNAPSHOT,'utf8'));stored=snapshot.documents;revision=snapshot.revision;}
   else if(process.env.GATE_TEST_DRAG_SPEED_ONLY==='1'||process.env.GATE_TEST_IMMEDIATE_DRAG_ONLY==='1'){
     stored=JSON.parse(execFileSync(process.env.GATE_TEST_PYTHON??join(repo,'.venv-local/Scripts/python.exe'),
@@ -60,6 +70,9 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
         if(url.pathname.startsWith('/rest/')&&!req.headers.authorization){res.statusCode=403;return res.end(JSON.stringify({code:'42501',message:'permission denied'}))}
         if(url.pathname==='/auth/v1/token')return res.end(JSON.stringify({access_token:token,refresh_token:'test-refresh',expires_in:3600,token_type:'bearer',user:{id:'11111111-1111-4111-8111-111111111111',email:body.email,aud:'authenticated'}}));
         if(url.pathname==='/auth/v1/logout')return res.end('{}');
+        const account={id:'11111111-1111-4111-8111-111111111111',name:'测试管理员',email:'admin@test.invalid',status:'approved',groupId:null,requestedGroup:null,admin:true,canWrite:true};
+        if(url.pathname.endsWith('gate_account_status'))return res.end(JSON.stringify(account));
+        if(url.pathname.endsWith('gate_account_online'))return res.end(JSON.stringify([account]));
         if(mode==='permission'){res.statusCode=403;return res.end(JSON.stringify({code:'42501',message:'ADMIN_REQUIRED'}))}
         const fail=message=>{res.statusCode=400;res.end(JSON.stringify({message}))};
         if(url.pathname.endsWith('gate_acquire_session')){if(holder&&holder!==body.p_session)return fail('SESSION_ACTIVE');holder=body.p_session;return res.end('null')}
@@ -70,13 +83,16 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
         if(url.pathname.endsWith('gate_cancel_login')){if(request?.requester===body.p_session&&request.status==='pending')request.status='cancelled';return res.end('null')}
         if(url.pathname.endsWith('gate_decide_login')){if(holder!==body.p_session)return fail('SESSION_EXPIRED');if(body.p_allow)holder=request.requester;request.status=body.p_allow?'approved':'rejected';return res.end('null')}
         if(body.p_session!==holder)return fail('SESSION_EXPIRED');
-        if(url.pathname.endsWith('gate_read_workspace_session')){reads++;return res.end(JSON.stringify({revision,documents:mode==='corrupt'?{}:stored}))}
-        if(url.pathname.endsWith('gate_save_workspace_session')){
+        if(scopeSynced!==revision){scopeVersions={A:revision,B:revision,shared:revision};scopeSynced=revision;}
+        if(url.pathname.endsWith('gate_read_scopes_session')){reads++;return res.end(JSON.stringify({admin:true,canWrite:true,groups:['A','B'],versions:scopeVersions,documents:mode==='corrupt'?{}:stored}))}
+        if(url.pathname.endsWith('gate_save_scopes_session')){
           saves++;
           if(mode==='delay')await new Promise(r=>{release=r});
           if(mode==='network'){res.statusCode=503;return res.end(JSON.stringify({message:'unavailable'}))}
-          if(body.expected_revision!==revision){res.statusCode=409;return res.end(JSON.stringify({code:'40001',message:'WORKSPACE_CONFLICT'}))}
-          stored=body.new_documents;revision++;return res.end(JSON.stringify({revision}));
+          if(body.p_shared_revision!==scopeVersions.shared||Object.entries(body.p_changes).some(([k,c])=>c.expectedRevision!==scopeVersions[k])){res.statusCode=409;return res.end(JSON.stringify({code:'40001',message:'WORKSPACE_CONFLICT'}))}
+          stored??={'group-workspaces-v1':{formatVersion:3,revision:0,activeGroupId:'A',shared:{},groups:{}}};
+          const versions={};for(const [k,c] of Object.entries(body.p_changes)){if(k==='shared')stored['group-workspaces-v1'].shared=c.document;else stored['group-workspaces-v1'].groups[k]=c.document;versions[k]=++scopeVersions[k];}
+          revision++;scopeSynced=revision;return res.end(JSON.stringify({versions:{...versions,shared:scopeVersions.shared}}));
         }
         res.statusCode=404;return res.end('{}');
       }
@@ -145,7 +161,7 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
   // Keep the familiar entry name visible while its editor is collapsed.
   // This exercises the actual dev.py entry when GATE_TEST_CLOUD_DEV=1.
   const beforeRuleNavigation=await evaluate('fetch("/api/groups/A/workspace/backup").then(r=>r.json())');
-  if(process.env.GATE_TEST_DUTY_EVENING_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TIMING_ONLY==='1'||process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'||process.env.GATE_TEST_ROLE_TIMING_ONLY==='1'||process.env.GATE_TEST_SUPPORT_MODE_ONLY==='1'||process.env.GATE_TEST_HALF_REST_ONLY==='1'||process.env.GATE_TEST_CELL_NOTES_ONLY==='1'||process.env.GATE_TEST_TWO_BAGGAGE_ONLY==='1'||process.env.GATE_TEST_FLEXIBLE_RELEASE_ONLY==='1'||process.env.GATE_TEST_FORBIDDEN_SELECTION_ONLY==='1'){
+  if(process.env.GATE_TEST_AIRLINE_FLOW_ONLY==='1'||process.env.GATE_TEST_PERSONNEL_NUMBERING_ONLY==='1'||process.env.GATE_TEST_EXCEL_LAYOUT_ONLY==='1'||process.env.GATE_TEST_DUTY_SUMMARY_ONLY==='1'||process.env.GATE_TEST_ROLE_COLUMN_ONLY==='1'||process.env.GATE_TEST_CURRENT_SCHEDULE_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TEMPLATE_ONLY==='1'||process.env.GATE_TEST_DAILY_LIMITS_ONLY==='1'||process.env.GATE_TEST_DUTY_PERSONNEL_ONLY==='1'||process.env.GATE_TEST_DUTY_EVENING_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TIMING_ONLY==='1'||process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'||process.env.GATE_TEST_ROLE_TIMING_ONLY==='1'||process.env.GATE_TEST_SUPPORT_MODE_ONLY==='1'||process.env.GATE_TEST_HALF_REST_ONLY==='1'||process.env.GATE_TEST_CELL_NOTES_ONLY==='1'||process.env.GATE_TEST_TWO_BAGGAGE_ONLY==='1'||process.env.GATE_TEST_FLEXIBLE_RELEASE_ONLY==='1'||process.env.GATE_TEST_FORBIDDEN_SELECTION_ONLY==='1'){
     const state=group=>evaluate(`fetch('/api/groups/${group}/workspace').then(r=>r.json())`);
     const command=async(group,action,payload={},planId)=>{
       const current=await state(group);
@@ -157,10 +173,29 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
       await click('.cloud-more summary');await click('#cloud-logout');await until(()=>holder==='','释放隔离会话');
       await evaluate('location.reload();true');await login();await ready();
     };
-    if(process.env.GATE_TEST_DUTY_EVENING_ONLY==='1'){
+    if(process.env.GATE_TEST_AIRLINE_FLOW_ONLY==='1'){
+      await airlineFlowAcceptance({command,state,evaluate,reload,call,directory});
+    }else if(process.env.GATE_TEST_PERSONNEL_NUMBERING_ONLY==='1'){
+      await personnelNumberingAcceptance({command,state,evaluate,reload,call,directory});
+    }else if(process.env.GATE_TEST_EXCEL_LAYOUT_ONLY==='1'){
+      await excelLayoutAcceptance({command,state,evaluate,reload,call,directory});
+    }else if(process.env.GATE_TEST_DUTY_SUMMARY_ONLY==='1'){
+      await dutySummaryAcceptance({command,state,evaluate,reload,call,directory});
+    }else if(process.env.GATE_TEST_ROLE_COLUMN_ONLY==='1'){
+      await roleColumnAcceptance({command,state,evaluate,reload,call,directory});
+    }else if(process.env.GATE_TEST_CURRENT_SCHEDULE_ONLY==='1'){
+      await currentScheduleAcceptance({command,state,evaluate,reload,call});
+    }else if(process.env.GATE_TEST_FLIGHT_TEMPLATE_ONLY==='1'){
+      await flightTemplateAcceptance({command,state,evaluate,reload,call});
+    }else if(process.env.GATE_TEST_DAILY_LIMITS_ONLY==='1'){
+      await dailyRoleLimitsAcceptance({command,state,evaluate,reload,call});
+    }else if(process.env.GATE_TEST_DUTY_PERSONNEL_ONLY==='1'){
+      await dutyPersonnelAcceptance({command,state,evaluate,reload,call});
+    }else if(process.env.GATE_TEST_DUTY_EVENING_ONLY==='1'){
       await dutyEveningAcceptance({command,state,evaluate,reload,call});
     }else if(process.env.GATE_TEST_FLIGHT_TIMING_ONLY==='1'){
       await flightTimingAcceptance({command,state,evaluate,reload,call});
+
     }else if(process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'){
       await dedicatedThresholdAcceptance({command,state,evaluate,reload,call});
     }else if(process.env.GATE_TEST_ROLE_TIMING_ONLY==='1'){
@@ -179,7 +214,7 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
     }else await verifyFlightHalfRest({command,state,evaluate,reload});
     if(errors.length)console.error('Browser errors:',JSON.stringify(errors));
     assert.equal(errors.length,0,JSON.stringify(errors));
-    assert.equal(saves,process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'?2:1,'专项仅按迁移重开步骤保存模拟云端');return;
+    assert.equal(saves,process.env.GATE_TEST_EXCEL_LAYOUT_ONLY==='1'&&process.env.GATE_TEST_CONTINUATION_SNAPSHOT?0:process.env.GATE_TEST_CURRENT_SCHEDULE_ONLY==='1'?3:(process.env.GATE_TEST_EXCEL_LAYOUT_ONLY==='1'||process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TEMPLATE_ONLY==='1')?2:1,'专项仅按迁移重开步骤保存模拟云端');return;
   }
   await click('[data-view=rules]');
   for(const width of [1440,390]){
@@ -281,9 +316,18 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
   assert.equal(loadedLegacy.people.length,2);
   await evaluate('window.alerts=[];window.alert=m=>window.alerts.push(m);window.confirm=()=>true');
   await save();
-  assert.equal(revision,legacyRevision+1);
+  assert.equal(revision,legacyRevision,'只读投影规范化不应凭空上传');
+  // A real local command persists the compatible defaults; an unchanged scope
+  // is deliberately a no-op even when the user clicks the cloud save button.
+  await evaluate(`fetch('/api/groups/A/workspace/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedRevision:${loadedLegacy.revision},action:'save-display-preferences',payload:${JSON.stringify({...loadedLegacy.displayPreferences,zoom:loadedLegacy.displayPreferences.zoom+1})}})}).then(async r=>{if(!r.ok)throw Error(JSON.stringify(await r.json()))})`);
+  await save();
+  assert.equal(revision,legacyRevision+1,JSON.stringify({label:await label(),alerts:await evaluate('window.alerts'),scopeVersions}));
   assert.deepEqual(stored['group-workspaces-v1'].groups.A.people,legacy['group-workspaces-v1'].groups.A.people);
   assert.deepEqual(stored['group-workspaces-v1'].groups.A.plans,legacy['group-workspaces-v1'].groups.A.plans);
+  // Reopen after the direct API command so the UI consumes its new revision.
+  await click('.cloud-more summary');await click('#cloud-logout');await until(()=>holder==='','升级配置后释放使用权');
+  await evaluate('location.reload();true');await login();await ready();
+  await evaluate('window.alerts=[];window.alert=m=>window.alerts.push(m);window.confirm=()=>true');
   // A second page/device saved first: the stale UI must never silently overwrite.
   await addPerson('冲突保留');revision++;await save();assert.match(await evaluate('window.alerts.at(-1)'),/版本冲突/);assert.equal(stored['group-workspaces-v1'].groups.A.people.length,2);
   await evaluate('window.confirm=()=>false');await click('.cloud-more summary');await click('#cloud-logout');assert.ok(await evaluate('!!document.querySelector("#cloud-save")'));assert.equal((await evaluate('fetch("/api/groups/A/workspace").then(r=>r.json())')).people.length,3);

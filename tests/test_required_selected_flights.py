@@ -119,6 +119,7 @@ class RequiredSelectedFlightTests(unittest.TestCase):
             saved=wb.backup()
             day=deepcopy(changed['plans'][pid]['day'])
             day['roleConfigs'][0]['requiredCount']=0
+            for cell in day['cells']:cell['requiredCountOverride']=0
             with self.assertRaises(WorkspaceError):
                 wb.execute(changed['revision'],'prepare-solve',{'day':day},pid)
             self.assertEqual(saved,wb.backup())

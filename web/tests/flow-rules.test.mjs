@@ -332,6 +332,29 @@ function exceptionHarness(s){
   bindHandoffPreferences(root,s,async(_,p)=>{saved.push(p.preferences);return true;});
   return {saved,details,source,flight,feedback,add:()=>handlers.add()};
 }
+test('航司代码输入规范为系列，完整航班保留，CX与CX*不能重复添加',()=>{
+  for(const [input,expected] of [[' cx ','CX*'],['c x','CX*'],['5j','5J*'],['u2','U2*'],['cca','CCA*'],['cx937','CX937'],['CX9*','CX9*']]){
+    const s=state();s.handoffPreferences=[];
+    const h=exceptionHarness(s);h.source.value='接机1';h.flight.value=input;h.add();
+    assert.equal(h.saved.at(-1)?.[0].flightNo,expected,input);
+  }
+  const h=exceptionHarness(state());h.source.value='大件行李拦截';h.flight.value='cx';h.add();
+  assert.equal(h.saved.length,0);assert.match(h.feedback.textContent,/已有/);
+});
+test('已有特例来源可改航司代码，保留目标，别名重复拒绝且原数据不变',()=>{
+  for(const duplicate of [false,true]){
+    const s=state();s.handoffPreferences[0].flightNo='CX937';
+    if(duplicate)s.handoffPreferences.push({...structuredClone(s.handoffPreferences[0]),flightNo:'CX*'});
+    const before=structuredClone(s),saved=[];
+    const scope={value:' cx ',validity:'',setCustomValidity(v){this.validity=v;},reportValidity(){}},controls={};
+    const container={id:'card',dataset:{flowRule:'0'},querySelector:q=>q==='[data-flow-scope]'?scope:(controls[q]??={}),querySelectorAll:()=>[]};
+    bindHandoffPreferences({querySelectorAll:()=>[container],querySelector:()=>null},s,async(_,p)=>{saved.push(p.preferences);return true;});
+    scope.onchange();
+    if(duplicate){assert.equal(saved.length,0);assert.ok(scope.validity);}
+    else {assert.equal(saved.at(-1)[0].flightNo,'CX*');assert.deepEqual(saved.at(-1)[0].boardingRoles,before.handoffPreferences[0].boardingRoles);}
+    assert.deepEqual(s,before);
+  }
+});
 test('底部集中添加须明确岗位及航班，复制所选来源，重复/无效不覆盖',()=>{
   const original=state();
   original.handoffPreferences=[{flightNo:'*',arrivalRole:'大件行李拦截',boardingRoles:['接机1'],enabled:true},

@@ -1,3 +1,4 @@
+from tests.current_schedule_assertions import archives
 import unittest
 import tempfile
 from pathlib import Path
@@ -65,7 +66,7 @@ class RelativeSchedulingTests(unittest.TestCase):
             rows[1]['relativeTiming']['durationMinutes']=40
             saved=wb.execute(state['revision'],'save-role-timings',{'roles':rows})
             self.assertEqual(state['revision']+1,saved['revision'])
-            self.assertEqual(state['plans'],saved['plans'])
+            self.assertEqual(archives(state['plans']),archives(saved['plans']))
             for row in rows:
                 role=next(r for r in saved['configuration']['roleConfigs'] if r['roleName']==row['roleName'])
                 self.assertEqual(row['relativeTiming'],role['relativeTiming'])

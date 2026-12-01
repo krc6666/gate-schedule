@@ -45,8 +45,11 @@ class TrialWorkspaceTests(unittest.TestCase):
             original = plan["draft"]
             state = workspace.execute(state["revision"], "solve", {}, plan_id)
             self.assertTrue(all(i['code']=='coverage_shortfall' or i.get('severity')=='warning' for i in state['plans'][plan_id]['issues']))
-            state = workspace.execute(state["revision"], "cancel-preview", {}, plan_id)
-            self.assertEqual(original, state["plans"][plan_id]["draft"])
+            self.assertIsNone(state["plans"][plan_id]["preview"])
+            before = workspace.backup()
+            with self.assertRaisesRegex(WorkspaceError, "已移除"):
+                workspace.execute(state["revision"], "cancel-preview", {}, plan_id)
+            self.assertEqual(before, workspace.backup())
             state = workspace.execute(state["revision"], "adopt", {}, plan_id)
             self.assertTrue(workspace.export(plan_id).startswith(b"PK"))
             restored = Workbench(Path(directory) / "second.sqlite3")

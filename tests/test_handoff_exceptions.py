@@ -164,7 +164,7 @@ class HandoffExceptionTests(unittest.TestCase):
         selected = state['selectedPlanId']
         state = self.wb.execute(state['revision'], 'solve', {}, selected)
         self.assertTrue(state['plans'][selected]['valid'], state['plans'][selected]['issues'])
-        self.assertEqual(original, self.wb.backup()['state']['plans'][pid])
+        self.assertEqual(original['adopted'], self.wb.backup()['state']['plans'][pid]['adopted'])
         self.assertIn('旧主验岗', state['plans'][pid]['adopted']['day']['roleNames'])
         raw = self.wb.export_complete_configuration(selected)
         target = Workbench(Path(self.directory.name)/'old-new-device.sqlite3')

@@ -1,4 +1,5 @@
 export type Documents = Record<string, unknown>;
+import type {CloudAccess} from './cloud-scopes';
 export type BrowserRuntime = {snapshot: () => Promise<Documents>; dispose: () => void};
 export type StartupProgress = (message: string) => void;
 type WireResponse = {status: number; headers: Record<string, string>; body: string};
@@ -59,7 +60,7 @@ function startupError(error: unknown): Error {
   return new Error("排班运行环境启动失败：" + message + "。请更新 Chrome 或 Edge 后重试；若仍失败，请把此提示发给管理员。");
 }
 
-export async function installLocalRuntime(cloud?: {documents: Documents | null; changed: () => void}, onStartupProgress?: StartupProgress): Promise<BrowserRuntime> {
+export async function installLocalRuntime(cloud?: {documents: Documents | null; changed: () => void; access?: CloudAccess; authorize?: () => Promise<void>}, onStartupProgress?: StartupProgress): Promise<BrowserRuntime> {
   if (!crossOriginIsolated || typeof SharedArrayBuffer === "undefined") throw new Error("网页正在准备本机运行环境，请稍后刷新；需要通过 HTTPS 或本机网址打开");
   if (typeof (WebAssembly as unknown as {Suspending?: unknown}).Suspending !== "function") throw new Error("请用更新后的 Chrome 或 Edge 打开此网页，再导入配置");
   if (!navigator.locks) throw new Error("当前浏览器不支持安全保存，请使用更新后的 Chrome 或 Edge");
@@ -110,13 +111,19 @@ export async function installLocalRuntime(cloud?: {documents: Documents | null; 
     const id = ++sequence;
     return await new Promise<Output>((resolve, reject) => {
       pending.set(id, {resolve, reject, progress: run ? value => Object.assign(run, value) : undefined});
-      activeWorker.postMessage({id, input: JSON.stringify({url, method, headers, body, documents, run: !!run}), stopBuffer: run?.stop.buffer});
+      activeWorker.postMessage({id, input: JSON.stringify({url, method, headers, body, documents, access: cloud?.access, run: !!run}), stopBuffer: run?.stop.buffer});
     });
   };
   const validate = async (documents: Documents): Promise<void> => {
     const result = response((await dispatch(documents, "/__cloud_validate__", "POST", {}, "")).response);
     if (!result.ok) throw new Error("数据校验：" + (await result.json()).detail);
   };
+  if (cloud?.access && cloud.documents) {
+    const hydrated = await dispatch(memory, '/__cloud_hydrate__', 'POST', {}, '');
+    const result = response(hydrated.response);
+    if (!result.ok) { activeWorker.terminate(); throw Error('数据校验：' + (await result.json()).detail); }
+    memory = hydrated.documents;
+  }
   if (cloud?.documents) {
     try { await validate(memory); } catch (error) { activeWorker.terminate(); throw error; }
   }
@@ -142,6 +149,10 @@ export async function installLocalRuntime(cloud?: {documents: Documents | null; 
     if (url.origin !== location.origin || !url.pathname.startsWith("/api/")) return networkFetch(input, init);
     const request = new Request(url, input instanceof Request ? input : init);
     const method = request.method;
+    if (cloud?.access?.canWrite === false && method !== 'GET') return json(403, {detail: '此账号只能查看，不能修改资料'});
+    if (cloud?.authorize) {
+      try { await cloud.authorize(); } catch (error) { return json(403, {detail: String(error)}); }
+    }
     const headers = Object.fromEntries(request.headers.entries());
     const bytes = new Uint8Array(await request.arrayBuffer());
     const body = toBase64(bytes);
@@ -158,7 +169,7 @@ export async function installLocalRuntime(cloud?: {documents: Documents | null; 
           void transaction(url.pathname, method, headers, body, run).then(async result => {
             const value = await result.json();
             if (!result.ok) throw new Error(value.detail ?? "排班未保存");
-            Object.assign(run, {status: "completed", stage: "草稿已保存", revision: value.revision, percent: 100, completedSteps: 7});
+            Object.assign(run, {status: "completed", stage: "当前班表已保存", revision: value.revision, percent: 100, completedSteps: 7});
             run.steps = (run.steps as Record<string, unknown>[]).map(step => ({...step, status: "completed"}));
           }).catch(error => Object.assign(run, {status: Atomics.load(run.stop, 0) === 1 ? "cancelled" : "failed", message: String(error)}));
           while (runs.size > 20) { const key = [...runs].find(([, value]) => value.status !== "running")?.[0]; if (!key) break; runs.delete(key); }

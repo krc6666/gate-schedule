@@ -54,7 +54,7 @@ class LocalStateStore:
             row = connection.execute("SELECT payload FROM app_state WHERE key = ?", (key,)).fetchone()
             current = json.loads(row[0]) if row else {"revision": 0}
             if current.get("revision") != expected_revision:
-                raise ValueError("数据已经更新，请重新读取；本地草稿未被覆盖")
+                raise ValueError("数据已经更新，请重新读取；本地输入未被覆盖")
             connection.execute(
                 "INSERT INTO app_state(key,payload) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET payload=excluded.payload",
                 (key, json.dumps(state, ensure_ascii=False)),

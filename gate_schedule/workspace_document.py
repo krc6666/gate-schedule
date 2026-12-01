@@ -16,11 +16,11 @@ from .domain import validate_handoff_preferences, default_handoff_preferences, v
 from .flight_configuration import seed_library, validate_library, with_role_membership
 from .domain import default_balance_settings, validate_balance_settings
 from .duty_roster import default_roster
-from .domain import validate_duty_roster
+from .domain import validate_duty_roster, normalize_duty_roster
 from .domain import default_team_leader_settings, validate_team_leader_settings, default_half_rest_settings, validate_half_rest_settings
 from .domain import MEMBER_STATUSES, personnel_status, personnel_states, validate_personnel_details
 from .domain import default_relaxed_shift_settings, validate_relaxed_shift_settings
-from .domain import dedicated_support_threshold
+from .domain import dedicated_support_threshold, validate_daily_role_limits
 
 
 class WorkspaceError(ValueError):
@@ -81,6 +81,7 @@ def _with_preferences(state):
     state.setdefault("relaxedShiftSettings", default_relaxed_shift_settings())
     state['relaxedShiftSettings'] = validate_relaxed_shift_settings(state['relaxedShiftSettings'])
     state.setdefault("dutyRoster", default_roster(state))
+    state['dutyRoster'] = normalize_duty_roster(state['dutyRoster'])
 
 
 def plan_scenario(plan):
@@ -99,6 +100,7 @@ def plan_scenario(plan):
         strict_task_intervals=day.strict_task_intervals,
         support_settings=deepcopy(plan.get('supportSettings')),
         dedicated_support_threshold=plan.get('dedicatedSupportThreshold'),
+        daily_role_limits=tuple(deepcopy(plan['dailyRoleLimits'])) if 'dailyRoleLimits' in plan else None,
         dedicated_support_retention=plan.get('dedicatedSupportRetention', False),
         members=tuple(replace(m, id=identities.get(m.name, m.id), team_leader=identities.get(m.name, m.id) in plan.get("teamLeaderIds", []), status=plan.get("personnelStates", {}).get(identities.get(m.name, m.id), "正常")) for m in scenario.members),
         tasks=tuple(replace(t, locked_member_ids=tuple(identities.get(n, n) for n in t.locked_member_ids)) for t in scenario.tasks),
@@ -126,7 +128,8 @@ def apply_personnel_policy(plan, state):
 
 def pending_issues(plan):
     cells = {c["id"]: c for c in plan["day"]["cells"]}
-    return [{"code": "pending_cell", "message": f'{cells[key]["flightNo"]} {cells[key]["roleName"]} 已输入“{text}”，请确认人数、工作方式和当天人员并确认安排', "taskId": key, "memberId": None} for key, text in plan.get("cellDrafts", {}).items()]
+    from .current_schedule import sync_issues
+    return sync_issues(plan) + [{"code": "pending_cell", "message": f'{cells[key]["flightNo"]} {cells[key]["roleName"]} 已输入“{text}”，请确认人数、工作方式和当天人员并确认安排', "taskId": key, "memberId": None} for key, text in plan.get("cellDrafts", {}).items()]
 
 
 def archive_review(plan):
@@ -208,6 +211,7 @@ def validate_document(state, *, validate_undo=True, review_archive=None):
     validate_library(state["flightLibrary"])
     with_role_membership(state)
     _with_preferences(state)
+    validate_daily_role_limits(state.get('dailyRoleLimits', []), [r['roleName'] for r in state['configuration']['roleConfigs']])
     validate_handoff_preferences(state["handoffPreferences"], [r["roleName"] for r in state["configuration"]["roleConfigs"]])
     validate_display_preferences(state["displayPreferences"])
     from .domain import validate_work_rules
@@ -274,6 +278,8 @@ def _validate_plan_content(payload, plan_id, ids, role_names, review_archive):
     never cached. Revision and cross-plan links remain live in _validate_plan.
     """
     plan = json.loads(payload)
+    from .current_schedule import validate_metadata
+    validate_metadata(plan)
     if 'regularFlightRequired' in plan and plan['regularFlightRequired'] is not True:
         raise WorkspaceError('当前排班不能关闭普通人员至少一班规则')
     if 'selectedFlightsRequired' in plan and plan['selectedFlightsRequired'] is not True:
@@ -282,6 +288,8 @@ def _validate_plan_content(payload, plan_id, ids, role_names, review_archive):
         raise WorkspaceError('当前排班不能关闭非专岗灵活释放规则')
     from .domain import validate_support_settings
     validate_support_settings(plan.get('supportSettings'))
+    if 'dailyRoleLimits' in plan:
+        validate_daily_role_limits(plan['dailyRoleLimits'])
     if 'dedicatedSupportThreshold' in plan:
         dedicated_support_threshold(plan['dedicatedSupportThreshold'])
     if 'dedicatedSupportRetention' in plan and type(plan['dedicatedSupportRetention']) is not bool:
@@ -346,6 +354,12 @@ def _validate_plan_content(payload, plan_id, ids, role_names, review_archive):
             validate_generation_baseline(adopted['configurationBaseline'])
         if 'dutyMemberId' in adopted and adopted['dutyMemberId'] is not None and adopted['dutyMemberId'] not in ids:
             raise WorkspaceError('正式结果值班身份无效')
+        if 'dutyMemberIds' in adopted:
+            duty = adopted['dutyMemberIds']
+            if ('dutyMemberId' in adopted or not isinstance(duty, list) or len(duty) != 2
+                    or any(i is not None and (not isinstance(i, str) or i not in ids) for i in duty)
+                    or len([i for i in duty if i is not None]) != len(set(i for i in duty if i is not None))):
+                raise WorkspaceError('正式结果两名值班身份无效')
         if "savedRevision" in adopted and (type(adopted["savedRevision"]) is not int or adopted["savedRevision"] < 0):
             raise WorkspaceError("正式结果归档版本无效")
         warning_archive = 'archiveVersion' in adopted
@@ -371,6 +385,8 @@ def _validate_plan_content(payload, plan_id, ids, role_names, review_archive):
                 reference['supportSettings'] = deepcopy(formal.support_settings)
             if formal and formal.dedicated_support_threshold is not None:
                 reference['dedicatedSupportThreshold'] = formal.dedicated_support_threshold
+            if formal and formal.daily_role_limits is not None:
+                reference['dailyRoleLimits'] = list(deepcopy(formal.daily_role_limits))
             if formal and formal.dedicated_support_retention:
                 reference['dedicatedSupportRetention'] = True
             _validate_day_structure(imported_day_from_dict(reference['day']))
@@ -382,6 +398,8 @@ def _validate_plan_content(payload, plan_id, ids, role_names, review_archive):
                     reference[key] = adopted[key]
             if warning_archive:
                 reference['draft'] = adopted['assignments']
+                if 'templateSyncReview' in adopted:
+                    reference['templateSyncReview'] = adopted['templateSyncReview']
                 reference['cellDrafts'] = adopted.get('cellDrafts', {})
                 if not isinstance(reference['cellDrafts'], dict) or set(reference['cellDrafts']) - {c['id'] for c in reference['day']['cells']}:
                     raise WorkspaceError('归档待完善姓名格引用无效')
@@ -406,4 +424,5 @@ def normalize_document(document):
     with_role_membership(state)
     _with_preferences(state)
     state.setdefault('dedicatedSupportThreshold', dedicated_support_threshold())
+    state.setdefault('dailyRoleLimits', [])
     return state

@@ -303,7 +303,7 @@ class BalanceWorkspaceMigrationTests(unittest.TestCase):
         self.assertEqual(identities, {person['name']: person['id'] for person in state['people']})
         self.assertEqual(identities['甲'], state['balanceSettings']['priorityAdjustments'][0]['memberId'])
         for pid, plan in original_plans.items():
-            self.assertEqual(plan, self.workspace.backup()['state']['plans'][pid])
+            self.assertEqual(plan['adopted'], self.workspace.backup()['state']['plans'][pid]['adopted'])
 
     def test_unmapped_adjustments_never_guess_identity_or_partially_write(self):
         data = self.maintained()

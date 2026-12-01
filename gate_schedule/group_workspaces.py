@@ -13,6 +13,7 @@ from .storage import LocalStateStore
 from .workbench import Workbench
 from .workspace_document import WorkspaceError, normalize_document, validate_document
 from .configuration_transfer import prepare_import, prepare_export
+from .flight_configuration import edit_template
 
 
 GROUPS = ('A', 'B')
@@ -26,7 +27,7 @@ def check_group(group):
 
 def _shared(state):
     return {
-        'flightTemplates': [{k: f[k] for k in ('flightNo', 'windowStart', 'windowEnd')}
+        'flightTemplates': [{k: deepcopy(f[k]) for k in ('flightNo', 'windowStart', 'windowEnd', 'previousFlightNos') if k in f}
                             for f in state['flightLibrary']],
         'weeklyFlightPresets': deepcopy(state.get('weeklyFlightPresets', {})),
     }
@@ -36,8 +37,8 @@ def _project(state, shared, *, copy_state=True):
     if copy_state:
         state = deepcopy(state)
     local = {f['flightNo']: f for f in state['flightLibrary']}
-    state['flightLibrary'] = [{**deepcopy(local.get(f['flightNo'], {
-        'roles': [], 'roleNames': [r['roleName'] for r in state['configuration']['roleConfigs']]})),
+    state['flightLibrary'] = [{**deepcopy(local.get(f['flightNo'], next((local[n] for n in f.get('previousFlightNos', []) if n in local), {
+        'roles': [], 'roleNames': [r['roleName'] for r in state['configuration']['roleConfigs']]}))),
         **deepcopy(f)} for f in shared['flightTemplates']]
     if shared['weeklyFlightPresets'] or 'weeklyFlightPresets' in state:
         state['weeklyFlightPresets'] = deepcopy(shared['weeklyFlightPresets'])
@@ -55,6 +56,12 @@ class _GroupStore:
         return _project(root['groups'][self.group], root['shared'], copy_state=False)
 
     def compare_and_save(self, key, expected_revision, state):
+        self._compare_and_save(key, expected_revision, state)
+
+    def compare_and_save_template_edit(self, key, expected_revision, state, payload):
+        self._compare_and_save(key, expected_revision, state, template_edit=payload)
+
+    def _compare_and_save(self, key, expected_revision, state, *, template_edit=None):
         for _ in range(5):
             root = self.owner._load()
             if root['groups'][self.group]['revision'] != expected_revision:
@@ -66,7 +73,11 @@ class _GroupStore:
                 root['shared'] = shared
                 for other in GROUPS:
                     if other != self.group:
+                        if template_edit is not None:
+                            edit_template(root['groups'][other], template_edit)
                         root['groups'][other] = _project(root['groups'][other], shared)
+                        from .current_schedule import synchronize
+                        root['groups'][other] = synchronize(normalize_document(root['groups'][other]))
                         root['groups'][other]['revision'] += 1
             try:
                 self.owner._save(root)
@@ -99,6 +110,7 @@ class GroupWorkspaces:
         b['balanceSettings']['priorityAdjustments'] = []
         b['dutyRoster']['anchorDate'] = (date.fromisoformat(a['dutyRoster']['anchorDate']) + timedelta(days=1)).isoformat()
         b['dutyRoster']['overrides'] = []
+        b['dutyRoster'].pop('monthAnchors', None)
         # Qualification pools have no people until the owner configures B.
         for key, value in b['dutyRoster'].items():
             if isinstance(value, list):
@@ -130,7 +142,9 @@ class GroupWorkspaces:
     def _save(self, root):
         expected = root['revision']
         root['revision'] += 1
-        self._validate(root)
+        # Read compatibility may normalize optional fields. Validation must not
+        # turn an A-only save into an incidental migration/write of B (or vice versa).
+        self._validate(deepcopy(root))
         self.store.compare_and_save(self.KEY, expected, root)
 
     def workbench(self, group):
@@ -194,6 +208,8 @@ class GroupWorkspaces:
                 else:
                     plan.pop('undoEdit', None)
             candidate['groups'][g]['revision'] = new_revision
+            from .current_schedule import synchronize
+            candidate['groups'][g] = synchronize(normalize_document(candidate['groups'][g]))
         candidate['revision'] = root['revision']
         self._save(candidate)
         return self.workbench(group).snapshot()
@@ -233,6 +249,8 @@ class GroupWorkspaces:
         root['activeGroupId'] = group
         for g in GROUPS:
             root['groups'][g] = _project(root['groups'][g], root['shared'])
+            from .current_schedule import synchronize
+            root['groups'][g] = synchronize(normalize_document(root['groups'][g]))
         self._validate(root)
         return root
 

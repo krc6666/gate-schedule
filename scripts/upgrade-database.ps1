@@ -1,4 +1,4 @@
-param([switch]$Configure, [switch]$CheckOnly, [switch]$Pause)
+param([switch]$Configure, [switch]$CheckOnly, [switch]$Pause, [switch]$GroupAccounts, [switch]$AccountCollaboration)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
@@ -74,11 +74,44 @@ function Set-GateConnection($connection, [string]$project) {
     $env:PGPASSWORD = [Net.NetworkCredential]::new('', $connection.Password).Password
 }
 
+function Get-GateFingerprintSql {
+    $fields = "'workspace',(select jsonb_agg(to_jsonb(w) order by singleton) from public.gate_workspace w),'admin',(select jsonb_agg(to_jsonb(a) order by singleton) from public.gate_admin a)"
+    if ($AccountCollaboration) { $fields += ",'scopes',(select jsonb_agg(to_jsonb(s) order by scope) from public.gate_cloud_scopes s),'bindings',(select jsonb_agg(to_jsonb(g) order by user_id) from public.gate_group_accounts g)" }
+    "select md5(jsonb_build_object($fields)::text)"
+}
 function Get-GateFingerprint {
-    Invoke-GateSql "select md5(jsonb_build_object('workspace',(select jsonb_agg(to_jsonb(w) order by singleton) from public.gate_workspace w),'admin',(select jsonb_agg(to_jsonb(a) order by singleton) from public.gate_admin a))::text);"
+    Invoke-GateSql ((Get-GateFingerprintSql) + ';')
 }
 
 function Test-GateUpgrade {
+    if ($GroupAccounts -and !$AccountCollaboration -and (Invoke-GateSql "select to_regclass('public.gate_accounts') is not null;") -eq 't') {
+        $AccountCollaboration = $true
+        return Test-GateUpgrade
+    }
+    if ($AccountCollaboration) {
+        if ((Invoke-GateSql "select to_regclass('public.gate_accounts') is not null;") -ne 't') { return $false }
+        return (Invoke-GateSql @'
+select has_function_privilege('authenticated','public.gate_account_status()','execute')
+ and has_function_privilege('authenticated','public.gate_account_manage(text,uuid,text,text,boolean)','execute')
+ and has_function_privilege('authenticated','public.gate_account_online(text)','execute')
+ and not has_function_privilege('anon','public.gate_account_status()','execute')
+ and not has_function_privilege('authenticated','public.gate_save_scopes_unchecked(text,bigint,jsonb)','execute')
+ and not has_function_privilege('authenticated','public.gate_assign_group_account_session(text,text,text)','execute')
+ and not has_function_privilege('authenticated','public.gate_save_workspace_session(text,bigint,jsonb)','execute');
+'@) -eq 't'
+    }
+    if ($GroupAccounts) {
+        $sql = @'
+select coalesce(has_function_privilege('authenticated',to_regprocedure('public.gate_read_scopes_session(text)'),'execute'),false)
+ and coalesce(has_function_privilege('authenticated',to_regprocedure('public.gate_save_scopes_session(text,bigint,jsonb)'),'execute'),false)
+ and coalesce(has_function_privilege('authenticated',to_regprocedure('public.gate_assign_group_account_session(text,text,text)'),'execute'),false)
+ and not coalesce(has_function_privilege('anon',to_regprocedure('public.gate_save_scopes_session(text,bigint,jsonb)'),'execute'),true)
+ and not has_function_privilege('authenticated','public.gate_save_workspace_session(text,bigint,jsonb)','execute')
+ and (select count(*)=3 from public.gate_cloud_scopes);
+'@
+        if ((Invoke-GateSql "select to_regclass('public.gate_cloud_scopes') is not null;") -ne 't') { return $false }
+        return (Invoke-GateSql $sql) -eq 't'
+    }
     $sql = @'
 select count(*) = 9 and bool_and(
   coalesce(has_function_privilege('authenticated',to_regprocedure(signature),'execute'),false)
@@ -112,17 +145,18 @@ function Invoke-GateUpgrade {
     Invoke-GatePg 'pg_restore' @('--file=NUL', ($dump + '.partial')) | Out-Null
     Move-Item -LiteralPath ($dump + '.partial') -Destination $dump
     [IO.File]::WriteAllText(($dump + '.sha256'), (Get-FileHash -LiteralPath $dump -Algorithm SHA256).Hash, $taskUtf8)
-    $source = Join-Path $taskRoot 'supabase/202611190001_login_approval.sql'
+    $source = Join-Path $taskRoot $(if ($AccountCollaboration) { 'supabase/202612010001_account_collaboration.sql' } elseif ($GroupAccounts) { 'supabase/202611300001_group_accounts.sql' } else { 'supabase/202611190001_login_approval.sql' })
     Copy-Item -LiteralPath $source -Destination (Join-Path $backup 'applied.sql')
     $sql = [IO.File]::ReadAllText($source)
     $outer = [regex]::Match($sql, '(?ims)\A(?:\s|--[^\r\n]*\r?\n)*begin;\s*(?<body>.*?)\s*commit;\s*\z')
     if (!$outer.Success) { throw 'Expected one transactional gate migration.' }
     # Lock and compare inside the same transaction: concurrent business writes
     # stop the upgrade; migration errors roll back without restoring old data.
-    $guard = "if (select md5(jsonb_build_object('workspace',(select jsonb_agg(to_jsonb(w) order by singleton) from public.gate_workspace w),'admin',(select jsonb_agg(to_jsonb(a) order by singleton) from public.gate_admin a))::text)) <> '$before' then raise exception 'Workspace changed; upgrade stopped'; end if;"
+    $guard = "if ($(Get-GateFingerprintSql)) <> '$before' then raise exception 'Workspace changed; upgrade stopped'; end if;"
     $check = 'do $gate_check$ begin ' + $guard + ' end $gate_check$;'
+    $scopeLock = if ($AccountCollaboration) { 'lock table public.gate_cloud_scopes,public.gate_group_accounts in share mode;' } else { '' }
     $transaction = @('begin;', "set local lock_timeout='10s';", 'select pg_advisory_xact_lock(214722445,218117302);',
-        'lock table public.gate_workspace,public.gate_admin in share mode;', $check, $outer.Groups['body'].Value, $check, 'commit;') -join "`n"
+        'lock table public.gate_workspace,public.gate_admin in share mode;', $scopeLock, $check, $outer.Groups['body'].Value, $check, 'commit;') -join "`n"
     Write-Host 'Installing the gate update and verifying existing data...'
     Invoke-GateSql $transaction | Out-Null
     if (!(Test-GateUpgrade)) { throw 'Upgrade permissions verification failed. Backup retained.' }

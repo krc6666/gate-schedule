@@ -107,3 +107,17 @@ class DevLauncherTests(TestCase):
             with self.assertRaisesRegex(RuntimeError, '云端升级尚未完成'):
                 self.dev.ensure_cloud({'PATH': 'test'})
         self.assertEqual(2, run.call_count)
+
+    def test_group_upgrade_never_migrates_live_database_automatically(self):
+        with mock.patch.object(self.dev.shutil, 'which', return_value='node.exe'), \
+             mock.patch.object(self.dev.subprocess, 'run', return_value=mock.Mock(returncode=3)) as run:
+            with self.assertRaisesRegex(RuntimeError, '不会自动迁移真实资料'):
+                self.dev.ensure_cloud({'PATH': 'test'})
+        self.assertEqual(run.call_count, 1)
+
+    def test_account_upgrade_never_migrates_live_database_automatically(self):
+        with mock.patch.object(self.dev.shutil, 'which', return_value='node.exe'), \
+             mock.patch.object(self.dev.subprocess, 'run', return_value=mock.Mock(returncode=4)) as run:
+            with self.assertRaisesRegex(RuntimeError, 'AccountCollaboration'):
+                self.dev.ensure_cloud({'PATH': 'test'})
+        self.assertEqual(run.call_count, 1)

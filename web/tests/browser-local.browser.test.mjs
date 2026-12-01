@@ -169,7 +169,7 @@ print(json.dumps(d))`],{cwd:repo,encoding:"utf8"}));
   const duty=await report("duty-statistics?month=2026-08");
   assert.equal(priority.roles[0].flightNo,"A100");
   assert.equal(priority.roles[0].members.find(p=>p.memberId==="stable-a").adjustment,1);
-  assert.ok(duty.rows.some(r=>r.dutyMemberId),"浏览器必须真实计算月度轮值");
+  assert.ok(duty.rows.some(r=>r.dutyMemberIds.some(Boolean)),"浏览器必须真实计算月度轮值");
   // Old controls may survive until navigation commits. Wait for the replacement
   // document and its fetch runtime, keeping this check's original 20s bound.
   await reload(20000);

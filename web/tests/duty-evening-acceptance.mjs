@@ -8,16 +8,16 @@ export async function dutyEveningAcceptance({state,command,evaluate,reload,call}
   const value=(selector,value)=>evaluate(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});el.value=${JSON.stringify(value)};el.dispatchEvent(new Event('change',{bubbles:true}))})()`);
   const mutate=async(fn)=>{const revision=(await state('A')).revision;await fn();await until(async()=>(await state('A')).revision>revision,'保存');};
   const blank=await evaluate("fetch('/api/groups/A/workspace/backup').then(r=>r.json())");
-  const roles=['接机1'],names=['甲','乙'];
+  const roles=['接机1','督导'],names=['甲','乙','丙','丁'];
   const flights=[{id:'a',flightNo:'F1',windowStart:'18:00',windowEnd:'18:30'}, {id:'b',flightNo:'F2',windowStart:'19:00',windowEnd:'19:30'}];
   let s=await command('A','import-complete-configuration',{rotationEnabled:false,rotationMinutes:60,handoffPreferences:[],
     balanceSettings:{flightCountGap:0,priorityEnabled:false,priorityRoleNames:[],priorityAdjustments:[]},
     day:{serviceDate:'2064-08-24',title:'值班晚间岗位隔离验收',flights,roleNames:roles,roster:names,
       remarks:[],remarksReviewed:true,extraOccupancies:[],attendanceMode:'duty',releasePolicy:'task',transitionMinutes:0,
-      roleConfigs:[{roleName:roles[0],requiredCount:1,workMode:'arrival',concurrent:false}],
+      roleConfigs:roles.map(roleName=>({roleName,requiredCount:1,workMode:'arrival',concurrent:false})),
       memberConfigs:names.map(memberName=>({memberName,eligibleRoleNames:roles})),
       memberAvailability:names.map(memberName=>({memberName,participating:true})),
-      cells:flights.map(f=>({id:f.id,flightId:f.id,flightNo:f.flightNo,roleName:roles[0],rawValue:'',internalNames:[],externalLabels:[],semantics:'empty'}))}});
+      cells:flights.flatMap(f=>roles.map((roleName,i)=>({id:f.id+'-'+i,flightId:f.id,flightNo:f.flightNo,roleName,rawValue:'',internalNames:[],externalLabels:[],semantics:'empty'})))}});
   const pid=s.selectedPlanId;
   for(const role of s.configuration.roleConfigs)if(!roles.includes(role.roleName))await command('A','save-role',{...role,requiredCount:0});
   const duty=s.people.find(p=>p.name==='甲').id;
@@ -45,20 +45,82 @@ export async function dutyEveningAcceptance({state,command,evaluate,reload,call}
     await writeFile(fileURLToPath(new URL(`../../.tmp/duty-evening-${width}.png`,import.meta.url)),Buffer.from(shot.data,'base64'));
   }
   await call('Emulation.clearDeviceMetricsOverride');
-  const check=(s,flight)=>{const p=s.plans[s.selectedPlanId];assert.equal(p.valid,true,JSON.stringify(p.issues));assert.match(p.message,new RegExp('值班晚间岗位：甲已优先安排'+flight));const task=p.schedule.tasks.find(t=>p.schedule.flights.find(f=>f.id===t.flightId)?.flightNo===flight);assert.ok(task);assert.ok(p.draft.some(a=>a.taskId===task.id&&a.memberId===duty),'实际分配到所选航班岗位');assert.equal(p.draft.filter(a=>a.memberId===duty).length,1,'备选不表示全部承担');};
+  const check=(s,flight,role=roles[0],memberId=duty)=>{
+    const p=s.plans[s.selectedPlanId];assert.equal(p.valid,true,JSON.stringify(p.issues));
+    const tasks=p.schedule.tasks.filter(t=>(!role||t.roleId===role)&&p.schedule.flights.find(f=>f.id===t.flightId)?.flightNo===flight);
+    assert.equal(tasks.length,role?1:2,'核对目标航班与可用岗位身份');
+    const actual=tasks.find(t=>p.draft.some(a=>a.taskId===t.id&&a.memberId===memberId));
+    assert.ok(actual,'实际人员分配命中目标');
+    assert.ok(p.message.includes(flight+'／'+actual.roleId),'提示反映实际岗位');
+    assert.equal(p.draft.length,4,'两航班各两岗位均有实际人员');
+    assert.equal(new Set(p.draft.map(a=>a.memberId)).size,4,'四名出勤均实际安排');
+    assert.equal(p.draft.filter(a=>a.memberId===memberId).length,1,'备选不表示全部承担');
+    console.log('Verified actual assignment: '+s.people.find(p=>p.id===memberId).name+' -> '+flight+' / '+actual.roleId);
+  };
   s=await command('A','solve',{},pid);check(s,'F1');await command('A','adopt',{},pid);
   const formal=structuredClone((await state('A')).plans[pid].adopted);
+  // Change both the flight and role, then keep the flight and change the role.
+  await refresh();await value(`${row(0)} [data-duty-evening-flight]`,'F2');await value(`${row(0)} [data-duty-evening-role]`,roles[1]);
+  await mutate(()=>click('#save-duty-settings'));
+  await click('[data-view=schedule]');await click('#solve-draft');await until(()=>evaluate("!!document.querySelector('#confirm-prepare')"),'实际重排确认');
+  await mutate(()=>click('#confirm-prepare'));
+  await until(()=>evaluate("!document.querySelector('#confirm-prepare') && !!document.querySelector('#solve-draft') && !document.querySelector('#solve-draft').disabled"),'实际重排完成并关闭确认');
+  s=await state('A');check(s,'F2',roles[1]);
+  await refresh();await value(`${row(0)} [data-duty-evening-flight]`,'F1');await mutate(()=>click('#save-duty-settings'));
+  s=await command('A','solve',{},pid);check(s,'F1',roles[1]);
+  const secondDuty=s.people.find(p=>p.name==='乙').id;
+  await command('A','save-person',{...s.people.find(p=>p.id===secondDuty),dutyQualified:true});
+  await command('A','update-duty-roster',{date:'2064-08-24',slot:'duty',memberId:secondDuty});
+  s=await command('A','solve',{},pid);check(s,'F1',roles[1],secondDuty);
+  await command('A','reset-duty-roster',{date:'2064-08-24'});
+  // Reset the pool as well so the original duty identity is deterministic.
+  await command('A','save-person',{...s.people.find(p=>p.id===secondDuty),dutyQualified:false});
   await refresh();await click(`${row(0)} [data-duty-evening-enabled]`);await mutate(()=>click('#save-duty-settings'));
   s=await command('A','solve',{},pid);check(s,'F2');
+  await refresh();await value(`${row(1)} [data-duty-evening-role]`,'');
+  assert.equal(await evaluate(`document.querySelector('${row(1)} [data-duty-evening-role]').selectedOptions[0].textContent`),'任意岗位（仅指定航班）');
+  await mutate(()=>click('#save-duty-settings'));
+  await click('[data-view=schedule]');await click('#solve-draft');await until(()=>evaluate("!!document.querySelector('#confirm-prepare')"),'任意岗位实际重排确认');
+  await mutate(()=>click('#confirm-prepare'));
+  await until(()=>evaluate("!document.querySelector('#confirm-prepare') && !!document.querySelector('#solve-draft') && !document.querySelector('#solve-draft').disabled"),'任意岗位实际重排完成');
+  s=await state('A');check(s,'F2','');
+  assert.equal(s.dutyRoster.eveningPreferences[1].roleName,'');
+  // A concrete role can be selected again after using flight-only preference.
+  await refresh();
+  await value(`${row(1)} [data-duty-evening-role]`,roles[1]);await mutate(()=>click('#save-duty-settings'));
+  s=await command('A','solve',{},pid);check(s,'F2',roles[1]);
+  await refresh();await value(`${row(1)} [data-duty-evening-role]`,'');await value(`${row(1)} [data-duty-evening-flight]`,'F1');await mutate(()=>click('#save-duty-settings'));
+  s=await command('A','solve',{},pid);check(s,'F1','');
+  await refresh();await value(`${row(1)} [data-duty-evening-flight]`,'F2');await mutate(()=>click('#save-duty-settings'));
   const bytes=await evaluate(`fetch('/api/groups/A/workspace/configuration/export/${pid}').then(async r=>Array.from(new Uint8Array(await r.arrayBuffer())))`);
   s=await state('A');const groupsRevision=await evaluate("fetch('/api/groups/A/workspace/backup').then(r=>r.json()).then(b=>b.revision)");
   assert.equal(await evaluate(`fetch('/api/groups/A/workspace/restore?expectedRevision=${s.revision}&expectedGroupsRevision=${groupsRevision}',{method:'POST',body:JSON.stringify(${JSON.stringify(blank)})}).then(r=>r.status)`),200);
   assert.equal((await state('A')).people.length,0);
   const decoded=await evaluate(`fetch('/api/groups/A/workspace/configuration/preview',{method:'POST',body:new Uint8Array(${JSON.stringify(bytes)})}).then(r=>r.json())`);
   await command('A','import-complete-configuration',decoded.payload);await reload();await evaluate('window.confirm=()=>true');
-  s=await state('A');s=await command('A','solve',{},s.selectedPlanId);check(s,'F2');
+  s=await state('A');assert.equal(s.dutyRoster.eveningPreferences[1].roleName,'');
+  s=await command('A','solve',{},s.selectedPlanId);check(s,'F2','');
   assert.deepEqual(s.plans[pid].adopted,formal,'旧正式保持');
   await refresh();await click(`${row(1)} [data-duty-evening-delete]`);await click(`${row(0)} [data-duty-evening-delete]`);await mutate(()=>click('#save-duty-settings'));
   assert.deepEqual((await state('A')).dutyRoster.eveningPreferences,[]);
-  console.log('Duty evening: edit/reorder/disable/delete, save failure retention, both widths, actual preferred assignments, Excel empty import and cloud reopen passed.');
+  // Both duty members must get actual evening work, in the real scheduling flow.
+  s=await state('A');
+  const pair=[duty,secondDuty];
+  await command('A','save-duty-settings',{...s.dutyRoster,dutyMemberIds:pair,
+    eveningPreferences:[{flightNo:'F2',roleName:'',enabled:true}]});
+  await refresh();await click('[data-view=schedule]');await click('#solve-draft');
+  await until(()=>evaluate("!!document.querySelector('#confirm-prepare')"),'双人留守实际重排确认');
+  await mutate(()=>click('#confirm-prepare'));
+  await until(()=>evaluate("!document.querySelector('#confirm-prepare') && !!document.querySelector('#solve-draft') && !document.querySelector('#solve-draft').disabled"),'双人留守实际重排完成');
+  s=await state('A');
+  for(const identity of pair){
+    check(s,'F2','',identity);
+    const name=s.people.find(p=>p.id===identity).name;
+    assert.ok(s.plans[pid].message.includes(name+'已优先安排'),'两名值班分别反馈留守结果');
+  }
+  const projection=await evaluate("fetch('/api/groups/A/duty-statistics?month=2064-08').then(r=>r.json())");
+  assert.deepEqual(new Set(projection.rows.find(r=>r.date==='2064-08-24').dutyMemberIds),new Set(pair));
+  s=await command('A','adopt',{},pid);
+  assert.deepEqual(new Set(s.plans[pid].adopted.dutyMemberIds),new Set(pair),'新归档保留两名值班');
+  console.log('Duty evening: exact/any role and flight changes, real reschedule button, changed duty identity, fallback, Excel empty import and cloud reopen passed.');
 }

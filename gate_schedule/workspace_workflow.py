@@ -7,10 +7,10 @@ from .flight_configuration import fill_day, seed_library, with_role_membership
 
 def plan_for_date(state, service_date):
     selected = state['plans'].get(state.get('selectedPlanId'))
-    if selected and selected['day']['serviceDate'] == service_date:
+    if selected and not selected.get('historyOnly') and selected['day']['serviceDate'] == service_date:
         return selected
     return next((p for p in reversed(list(state['plans'].values()))
-                 if p['day']['serviceDate'] == service_date), None)
+                 if not p.get('historyOnly') and p['day']['serviceDate'] == service_date), None)
 
 
 def history_plan_ids(state):
@@ -62,7 +62,8 @@ def prepare_replacement(plan, day, state):
     from .workspace_document import apply_personnel_policy, sync_roster
     plan.update(day=deepcopy(day), inputRevision=plan['inputRevision'] + 1, draft=[], preview=None,
                 balanceSettings=deepcopy(state['balanceSettings']),
-                dedicatedSupportThreshold=state['dedicatedSupportThreshold'], dedicatedSupportRetention=True)
+                dedicatedSupportThreshold=state['dedicatedSupportThreshold'], dedicatedSupportRetention=True,
+                dailyRoleLimits=deepcopy(state.get('dailyRoleLimits', [])))
     for key in ('undoEdit', 'lastEdit'):
         plan.pop(key, None)
     apply_personnel_policy(plan, state)

@@ -2,6 +2,9 @@
 -- Re-running preserves workspace contents, administrator, leases and requests.
 begin;
 do $$ begin
+  if to_regclass('public.gate_cloud_scopes') is not null then
+    raise exception 'Group accounts already installed; refusing legacy login downgrade';
+  end if;
   if to_regclass('public.gate_admin') is null or to_regclass('public.gate_workspace') is null
     or to_regprocedure('public.gate_save_workspace(bigint,jsonb)') is null
     or to_regprocedure('public.gate_read_workspace()') is null then

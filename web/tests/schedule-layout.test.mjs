@@ -7,9 +7,21 @@ const javascript = source => ts.transpileModule(source, {compilerOptions:{target
 const url = text => `data:text/javascript;base64,${Buffer.from(text).toString('base64')}`;
 const model = url(javascript(await readFile(new URL('../src/workbench-model.ts',import.meta.url),'utf8')));
 const source=javascript(await readFile(new URL('../src/schedule-layout.ts',import.meta.url),'utf8')).replace('"./workbench-model"',JSON.stringify(model));
-const { sharedBaggageGroups, flightHeader } = await import(url(source));
+const { sharedBaggageGroups, flightHeader, flightGrid } = await import(url(source));
 const segment = (id,start) => ({task_id:id,start,end:start+30,members:['甲']});
 const flight = (flightNo,windowStart,windowEnd) => ({id:flightNo,flightNo,windowStart,windowEnd});
+
+test('航班表只生成一列岗位，保留原人员格、编辑入口及共享跨度',()=>{
+  const rows='<tr><th scope="row">督导</th><td data-cell-id="a"><button data-pick-cell>+</button>甲</td><td data-cell-id="b">乙</td></tr><tr><th scope="row">大件行李拦截</th><td colspan="2" data-shared-baggage="shared">丙 / 丁</td></tr>';
+  const markup=flightGrid(rows,['F1','F2'],[flight('F1','10:00','11:00'),flight('F2','10:30','11:30')]);
+  assert.equal((markup.match(/>岗位<\/th>/g)??[]).length,1);
+  assert.equal((markup.match(/>督导<\/th>/g)??[]).length,1);
+  assert.equal((markup.match(/>大件行李拦截<\/th>/g)??[]).length,1);
+  assert.equal(markup.split('<tbody>')[1],rows+'</tbody>','人员、任务及共享跨度不经DOM拆分重写');
+  assert.equal((markup.match(/<col /g)??[]).length,3);
+  assert.doesNotMatch(markup,/flight-role|>人员<\/th>/);
+  assert.match(markup,/10:00–11:00/);
+});
 
 test('表头显示提供的航班窗口、保留次日文字并转义，无时间的支援不捏造时间',()=>{
   const flights=[{flightNo:'TW616',windowStart:'次日00:10',windowEnd:'次日01:10'}];

@@ -40,6 +40,21 @@ function fixture() {
   return {edits,state,plan,commands,reject:action=>{rejected=action;},validate:value=>{valid=value;},confirmations:()=>confirmations};
 }
 
+test('每日岗位上限统一保存、失败保留、关闭保留次数',async()=>{
+  const h=fixture(),e=h.edits;
+  e.settings.dailyRoleLimits=[{roleName:'核验',enabled:true,maxCount:2}];
+  h.reject('save-rules');
+  assert.equal(await e.save('rules'),false);
+  assert.equal(e.settings.dailyRoleLimits[0].maxCount,2);
+  h.reject('');
+  assert.equal(await e.save('rules'),true);
+  assert.equal(h.state.dailyRoleLimits[0].enabled,true);
+  e.settings.dailyRoleLimits=[{roleName:'核验',enabled:false,maxCount:2}];
+  assert.equal(await e.save('all'),true);
+  assert.deepEqual(h.commands.at(-1).payload.dailyRoleLimits,[{roleName:'核验',enabled:false,maxCount:2}]);
+  assert.equal(e.hasChanges,false);
+});
+
 test('专岗支援阈值统一保存、失败保留草稿、旧值不覆盖新输入',async()=>{
   const h=fixture(),e=h.edits;
   e.settings.dedicatedSupportThreshold=4;

@@ -1,3 +1,4 @@
+from tests.current_schedule_assertions import archives
 from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
@@ -63,7 +64,7 @@ class ConfigurationHistoryTests(unittest.TestCase):
             expected.pop('undoEdit', None)
             received = deepcopy(actual['plans'][pid])
             received.pop('undoEdit', None)
-            self.assertEqual(expected, received)
+            self.assertEqual(expected['adopted'], received['adopted'])
             self.assertIsNotNone(target.snapshot()['plans'][pid]['formalSchedule'])
         self.assertEqual(10, len({p['day']['serviceDate'] for p in actual['plans'].values()}))
         self.assertEqual(2, next(r['requiredCount'] for r in actual['configuration']['roleConfigs'] if r['roleName'] == '接机1'))
@@ -100,7 +101,7 @@ class ConfigurationHistoryTests(unittest.TestCase):
         self.command(target, 'import-complete-configuration', import_complete_configuration(self.content))
         after = target.backup()['state']
         self.assertEqual([(p['id'], p['name']) for p in before['people']], [(p['id'], p['name']) for p in after['people']])
-        self.assertEqual(before['plans'], {pid: after['plans'][pid] for pid in before['plans']})
+        self.assertEqual(archives(before['plans']), archives({pid: after['plans'][pid] for pid in before['plans']}))
         identities = {p['id'] for p in after['people']}
         for plan in after['plans'].values():
             if plan['adopted']:

@@ -98,7 +98,7 @@ class BaggageWindowTests(unittest.TestCase):
             self.assertEqual(3,state['plans'][pid]['baggageCoverage']['requiredPeople'])
             # Configuration import selects a fresh maintained-input plan;
             # the imported formal remains on its original history plan.
-            self.assertIsNone(state['plans'][pid]['adopted'])
+            self.assertEqual(formal, state['plans'][pid]['adopted'])
             self.assertIn(formal,[p['adopted'] for p in state['plans'].values()])
             # A real edit to the visible Excel cell changes subsequent computation.
             book=load_workbook(BytesIO(content));book['大件保障规则']['F2']=45
@@ -145,12 +145,14 @@ class BaggageWindowTests(unittest.TestCase):
             self.assertEqual(old,state['plans'][pid]['draft'])
             state=wb.execute(state['revision'],'solve',{},pid)
             self.assertEqual(3,len(state['plans'][pid]['draft']));self.assertEqual(formal,state['plans'][pid]['adopted'])
-            state=wb.execute(state['revision'],'cancel-preview',{},pid)
-            self.assertEqual([a for a in old if a['taskId']=='imported-arrival'],state['plans'][pid]['draft']);self.assertEqual(formal,state['plans'][pid]['adopted'])
+            before=wb.backup()
+            with self.assertRaisesRegex(ValueError,'已移除'):
+                wb.execute(state['revision'],'cancel-preview',{},pid)
+            self.assertEqual(before,wb.backup());self.assertEqual(formal,state['plans'][pid]['adopted'])
             state=wb.execute(state['revision'],'solve',{},pid)
             state=wb.execute(state['revision'],'adopt',{},pid);kept=deepcopy(state['plans'][pid]['draft'])
             state=wb.execute(state['revision'],'solve',{},pid)
-            state=wb.execute(state['revision'],'cancel-preview',{},pid)
+            self.assertIsNone(state['plans'][pid]['preview'])
             self.assertEqual(kept,state['plans'][pid]['draft'])
 
     def test_distinct_turns_are_hard_for_solver_candidates_and_manual_validation(self):

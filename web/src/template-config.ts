@@ -133,7 +133,7 @@ export function bindTemplateConfig(root: HTMLElement, state: State, save: (actio
 }
 
 export function templateForm(flight?: FlightTemplate): string {
-  return `<form id="template-form" class="form-grid"><label>航班号<input id="template-number" value="${html(flight?.flightNo)}" ${flight ? "readonly" : ""} required /></label><label>保障开始<input id="template-start" value="${html(flight?.windowStart)}" placeholder="例如10:10" required /></label><label>保障结束<input id="template-end" value="${html(flight?.windowEnd)}" placeholder="跨日写次日01:10" required /></label></form>`;
+  return `<form id="template-form" class="form-grid"><label>航班号<input id="template-number" value="${html(flight?.flightNo)}" required /></label><label>保障开始<input id="template-start" value="${html(flight?.windowStart)}" placeholder="例如10:10" required /></label><label>保障结束<input id="template-end" value="${html(flight?.windowEnd)}" placeholder="跨日写次日01:10" required /></label></form>`;
 }
 
 export function flightLibraryHtml(state: State): string {

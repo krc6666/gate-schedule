@@ -144,13 +144,11 @@ class RegularPreparationTests(unittest.TestCase):
         self.assertEqual('duty', p['day']['attendanceMode'])
         self.assertEqual('arrival', p['day']['roleConfigs'][0]['workMode'])
         self.assertEqual(original['adopted'], p['adopted'])
-        broken = self.workspace.backup()
-        broken['state']['plans'][new_id]['preview']['returnPlanId'] = 'unknown'
+        self.assertIsNone(p['preview'])
         before = self.workspace.backup()
-        with self.assertRaisesRegex(WorkspaceError, '返回方案'):
-            self.workspace.restore(state['revision'], broken)
+        with self.assertRaisesRegex(WorkspaceError, '已移除'):
+            self.command('cancel-preview', {}, new_id)
         self.assertEqual(before, self.workspace.backup())
-        state = self.command('cancel-preview', {}, new_id)
         self.assertEqual(plan_id, state['selectedPlanId'])
         self.assertEqual('duty', state['plans'][plan_id]['day']['attendanceMode'])
         self.assertEqual(original['adopted'], state['plans'][plan_id]['adopted'])

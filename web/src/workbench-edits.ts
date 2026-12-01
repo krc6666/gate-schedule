@@ -1,7 +1,7 @@
 import type { Day, Plan, State } from "./workbench-model";
 import { roleTimingPayload, type RoleTimingDraft } from './role-timing-draft';
 
-type Setting = "dedicatedSupportThreshold" | "workRules" | "configuration" | "balanceSettings" | "teamLeaderSettings" | "halfRestSettings" | "relaxedShiftSettings" | "handoffPreferences" | "dutyRoster";
+type Setting = "dailyRoleLimits" | "dedicatedSupportThreshold" | "workRules" | "configuration" | "balanceSettings" | "teamLeaderSettings" | "halfRestSettings" | "relaxedShiftSettings" | "handoffPreferences" | "dutyRoster";
 type DraftSettings = Partial<Pick<State, Setting>>;
 type CommandEffect = { followPlan?: boolean; resetDay?: boolean; clearAll?: boolean; saved?: Setting; rulesSaved?: boolean; closeDialog?: boolean; schedule?: boolean };
 type EditAdapter = {
@@ -30,7 +30,6 @@ const commandEffects: Record<string, CommandEffect> = {
   "refresh-people": { resetDay: true },
   "apply-config": { resetDay: true },
   "configure-cell": { resetDay: true, closeDialog: true },
-  "cancel-preview": { resetDay: true },
   "save-rules": { resetDay: true, rulesSaved: true },
   "save-config": { saved: "configuration" },
   "save-duty-settings": { saved: "dutyRoster" },
@@ -39,6 +38,8 @@ const commandEffects: Record<string, CommandEffect> = {
   "save-role": { closeDialog: true },
   "save-roles": { closeDialog: true },
   "save-flight-template": { closeDialog: true },
+  "create-flight-template": { closeDialog: true },
+  "edit-flight-template": { closeDialog: true },
   "copy-flight-roles": { closeDialog: true },
   "save-person": { closeDialog: true },
   "import-qualifications": { closeDialog: true },
@@ -152,6 +153,7 @@ export class WorkbenchEdits {
           if (!await this.adapter.execute("save-rules", {
             configuration: settings.configuration,
             dedicatedSupportThreshold: settings.dedicatedSupportThreshold,
+            dailyRoleLimits: settings.dailyRoleLimits,
             balanceSettings: settings.balanceSettings,
             teamLeaderSettings: settings.teamLeaderSettings,
             halfRestSettings: settings.halfRestSettings,

@@ -60,6 +60,10 @@ def ensure_cloud(env: dict[str, str]) -> None:
         raise RuntimeError('未找到 Node.js，请检查安装后重试。')
     check = [node, str(ROOT / 'scripts/check-cloud.mjs')]
     result = subprocess.run(check, cwd=ROOT, env=env, check=False)
+    if result.returncode == 4:
+        raise RuntimeError('云端需要注册审批升级，请由管理员先备份并运行 scripts/upgrade-database.ps1 -AccountCollaboration，再启动。不会自动迁移真实资料。')
+    if result.returncode == 3:
+        raise RuntimeError('云端需要账号分组升级，请由管理员先备份并显式运行 scripts/upgrade-database.ps1 -GroupAccounts，再启动。不会自动迁移真实资料。')
     if result.returncode == 2:
         if os.name != 'nt':
             raise RuntimeError('请先安装登机口数据库登录审批更新后重试。')

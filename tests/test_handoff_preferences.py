@@ -277,7 +277,7 @@ class HandoffConfigurationTests(unittest.TestCase):
         self.assertEqual((2,False),(base['requiredCount'],base['concurrent']))
         current = state['plans'][state['selectedPlanId']]
         daily = next(r for r in current['day']['roleConfigs'] if r['roleName']=='接机1')
-        self.assertEqual((4,True),(daily['requiredCount'],daily['concurrent']))
+        self.assertEqual((2,False),(daily['requiredCount'],daily['concurrent']))
         self.assertFalse(current['rotationEnabled'])
         self.assertEqual(85,current['rotationMinutes'])
         self.assertNotIn('接机1',next(m['eligibleRoleNames'] for m in current['day']['memberConfigs'] if m['memberName']==member['memberName']))

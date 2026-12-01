@@ -58,11 +58,11 @@ def append_backup_sheets(book, backup, *, configuration=False):
     info = _sheet(book, '备份说明', ['项目', '内容'])
     _append(info, ['备份类型', _MARKER])
     _append(info, ['文件版本', 1])
-    _append(info, ['用途', '在配置页导入完整Excel，更新维护表并补入全部历史。' if configuration else '在“导入数据”中选择此文件，可完整恢复人员、规则、草稿和正式历史。'])
+    _append(info, ['用途', '在配置页导入完整Excel，更新维护表并补入全部历史。' if configuration else '在“导入数据”中选择此文件，可完整恢复人员、规则、当前班表和归档历史。'])
     _append(info, ['使用方式', '前面的维护表可编辑；历史附表完整保留，旧班表在工作台修改。' if configuration else '人员和规则请在工作台维护后重新备份；此文件用于整库恢复。'])
     state = backup.get('state', {})
     people = _sheet(book, '人员一览', ['人员ID', '姓名', '启用', '分队长', '状态', '岗位资质'])
-    plans = _sheet(book, '方案一览', ['方案ID', '日期', '标题', '草稿分配条数', '正式结果', '输入版本', '航班数', '航班号'])
+    plans = _sheet(book, '方案一览', ['方案ID', '日期', '标题', '当前安排条数', '归档记录', '输入版本', '航班数', '航班号'])
     def preview(value):
         return ''.join(c if _xml_text(c) else '�' for c in str(value))[:5000]
     for person in state.get('people', []):

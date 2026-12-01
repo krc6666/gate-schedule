@@ -69,7 +69,7 @@ class ConfigurationLinkageTests(unittest.TestCase):
         old_formal=deepcopy(self.wb.backup()['state']['plans'][self.pid]['adopted'])
         template=deepcopy(self.wb.snapshot()['flightLibrary'][0]);template['windowEnd']='16:00'
         self.command('save-flight-template',template)
-        self.command('archive-only',{})
+        self.assertEqual(old_formal,self.wb.snapshot()['plans'][self.pid]['adopted'])
         self.assertTrue(self.wb.snapshot()['plans'][self.pid]['configurationStatus']['stale'])
         before=self.wb.backup()
         day=deepcopy(before['state']['plans'][self.pid]['day'])
@@ -80,8 +80,9 @@ class ConfigurationLinkageTests(unittest.TestCase):
         self.assertFalse(fresh['configurationStatus']['stale'])
         self.assertTrue(fresh['formalConfigurationStatus']['stale'])
         self.assertEqual(old_formal,fresh['adopted'])
-        canceled=self.command('cancel-preview',{})['plans'][self.pid]
-        self.assertTrue(canceled['configurationStatus']['stale'])
+        before=self.wb.backup()
+        with self.assertRaisesRegex(ValueError,'已移除'):self.command('cancel-preview',{})
+        self.assertEqual(before,self.wb.backup())
 
     def test_backup_excel_restart_and_legacy_receipts(self):
         self.command('archive-only',{})
@@ -93,14 +94,17 @@ class ConfigurationLinkageTests(unittest.TestCase):
         state=device.execute(0,'import-complete-configuration',payload)
         found=[p for p in state['plans'].values() if p.get('configurationBaseline')]
         self.assertTrue(found,'complete Excel history must retain generation receipts')
-        for p in found:self.assertFalse(p['configurationStatus']['stale'])
+        for p in found:
+            self.assertEqual(self.wb.snapshot()['plans'][p['id']]['adopted'],p['adopted'])
+        state=device.execute(state['revision'],'solve',{},state['selectedPlanId'])
+        self.assertFalse(state['plans'][state['selectedPlanId']]['configurationStatus']['stale'])
         backup=self.wb.backup();backup['state']['plans'][self.pid].pop('configurationBaseline')
         target.restore(target.snapshot()['revision'],backup)
         self.assertTrue(target.snapshot()['plans'][self.pid]['configurationStatus']['stale'])
 
     def test_corrupt_receipts_are_rejected_atomically(self):
         original=self.wb.backup()
-        for location in ['draft','formal','preview']:
+        for location in ['draft','formal']:
             backup=deepcopy(original);p=backup['state']['plans'][self.pid]
             if location=='formal':
                 self.command('archive-only',{});backup=self.wb.backup();p=backup['state']['plans'][self.pid]
