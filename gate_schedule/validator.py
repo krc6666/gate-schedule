@@ -21,6 +21,8 @@ def validate_scenario(scenario: Scenario) -> list[ValidationIssue]:
             issues.append(ValidationIssue('invalid_daily_role_limits', str(error)))
     if type(scenario.dedicated_support_retention) is not bool:
         issues.append(ValidationIssue('invalid_dedicated_support_retention', '专岗留守规则版本须为布尔值'))
+    if type(scenario.dedicated_overlap_protection) is not bool:
+        issues.append(ValidationIssue('invalid_dedicated_overlap_protection', '专岗重叠航班保护规则版本须为布尔值'))
     if scenario.dedicated_support_threshold is not None:
         from .domain import dedicated_support_threshold
         try:

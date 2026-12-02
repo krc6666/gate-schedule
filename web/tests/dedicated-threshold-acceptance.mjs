@@ -21,7 +21,7 @@ export async function dedicatedThresholdAcceptance({state,command,evaluate,reloa
     day:{serviceDate:'2063-08-24',title:'连续重叠专岗阈值验收',flights,roleNames:roles,roster:['甲','乙'],
       remarks:[],remarksReviewed:true,extraOccupancies:[],releasePolicy:'task',attendanceMode:'duty',
       roleConfigs:roles.map(roleName=>({roleName,requiredCount:0,workMode:'timed',exclusiveSameFlight:roleName==='督导',
-        relativeTiming:{anchor:'arrival',offsetMinutes:roleName==='督导'?0:5,durationMinutes:roleName==='督导'?20:15}})),
+        relativeTiming:{anchor:'arrival',offsetMinutes:roleName==='督导'?0:45,durationMinutes:roleName==='督导'?20:15}})),
       memberConfigs:[{memberName:'甲',eligibleRoleNames:roles},{memberName:'乙',eligibleRoleNames:['督导']}],memberAvailability:['甲','乙'].map(memberName=>({memberName,participating:true})),
       cells:flights.flatMap(f=>roles.map((roleName,index)=>({id:f.id+index,flightId:f.id,flightNo:f.flightNo,roleName,
         requiredCountOverride:f.id==='A'&&roleName==='督导'?2:Number(f.id==='B'&&roleName==='核验'),
@@ -46,6 +46,14 @@ export async function dedicatedThresholdAcceptance({state,command,evaluate,reloa
   await mutate(()=>click('#confirm-prepare'));
   s=await state('A');let p=s.plans[pid];
   assert.equal(p.dedicatedSupportThreshold,3);assert.equal(p.draft.length,2,'等于阈值继续保护');
+  assert.equal(p.dedicatedOverlapProtection,true);
+  const protectedTarget=p.schedule.tasks.find(t=>t.roleId==='核验');
+  const protectedMember=s.people.find(m=>m.name==='甲').id;
+  const protectedOptions=await evaluate(`fetch('/api/groups/A/workspace/candidates/${pid}/${encodeURIComponent(protectedTarget.id)}?slot=0').then(r=>r.json())`);
+  assert.equal(protectedOptions.find(o=>o.id===protectedMember).available,false,'实际任务错开仍保护重叠航班专岗');
+  s=await command('A','edit-slot',{taskId:protectedTarget.id,slot:0,memberId:protectedMember},pid);
+  assert.ok(s.plans[pid].issues.some(i=>i.code==='dedicated_flight_overlap'));
+  await command('A','undo-edit',{},pid);
   await command('A','archive-only',{},pid);
   const formal=structuredClone((await state('A')).plans[pid].adopted);
   await refresh();await click('[data-view=rules]');await input('2');await mutate(()=>click('#save-rules'));
@@ -57,6 +65,7 @@ export async function dedicatedThresholdAcceptance({state,command,evaluate,reloa
   s=await state('A');p=s.plans[pid];
   assert.equal(p.valid,true,JSON.stringify(p.issues));assert.equal(p.draft.length,3,'连续三架组留一人后允许合法接续');
   assert.equal(p.dedicatedSupportRetention,true);
+  assert.equal(p.dedicatedOverlapProtection,true);
   const headers=()=>evaluate("[...document.querySelectorAll('.wb-matrix thead .flight-number')].map(e=>e.textContent)");
   assert.deepEqual(await headers(),['A','B','C','LATE','NEXT'],'班表按保障开始时间排序，显式次日在当天晚班之后');
   await mutate(()=>click('#toggle-schedule-layout'));
@@ -123,4 +132,5 @@ export async function dedicatedThresholdAcceptance({state,command,evaluate,reloa
   await reload();s=await state('A');
   assert.equal(s.plans[p.id].draft.length,5);
   assert.equal(s.plans[p.id].dedicatedSupportRetention,true);
+  assert.equal(s.plans[p.id].dedicatedOverlapProtection,true);
 }

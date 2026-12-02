@@ -230,6 +230,7 @@ def _apply_configuration(state, payload):
     plan['dedicatedSupportThreshold'] = state['dedicatedSupportThreshold']
     plan['dailyRoleLimits'] = deepcopy(state.get('dailyRoleLimits', []))
     plan['dedicatedSupportRetention'] = True
+    plan['dedicatedOverlapProtection'] = True
     if existing:
         plan['adopted'] = deepcopy(existing.get('adopted'))
     apply_personnel_policy(plan, state)

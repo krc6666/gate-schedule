@@ -63,6 +63,7 @@ def prepare_replacement(plan, day, state):
     plan.update(day=deepcopy(day), inputRevision=plan['inputRevision'] + 1, draft=[], preview=None,
                 balanceSettings=deepcopy(state['balanceSettings']),
                 dedicatedSupportThreshold=state['dedicatedSupportThreshold'], dedicatedSupportRetention=True,
+                dedicatedOverlapProtection=True,
                 dailyRoleLimits=deepcopy(state.get('dailyRoleLimits', [])))
     for key in ('undoEdit', 'lastEdit'):
         plan.pop(key, None)

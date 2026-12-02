@@ -644,6 +644,7 @@ class Workbench:
             plan['dedicatedSupportThreshold'] = state['dedicatedSupportThreshold']
             plan['dailyRoleLimits'] = deepcopy(state.get('dailyRoleLimits', []))
             plan['dedicatedSupportRetention'] = True
+            plan['dedicatedOverlapProtection'] = True
             sync_roster(plan, state["people"], refresh=action == "new-plan")
             from .current_schedule import remember_templates
             remember_templates(state, plan)
@@ -836,6 +837,11 @@ class Workbench:
         plan['regularFlightRequired'] = True
         plan['selectedFlightsRequired'] = True
         plan['flexibleTaskRelease'] = True
+        if plan.get('dedicatedOverlapProtection') is not True:
+            plan['dedicatedOverlapProtection'] = True
+            plan['inputRevision'] += 1
+            plan['preview'] = None
+            plan.pop('undoEdit', None)
         if plan.get('dedicatedSupportRetention') is not True:
             plan['dedicatedSupportRetention'] = True
             plan['inputRevision'] += 1

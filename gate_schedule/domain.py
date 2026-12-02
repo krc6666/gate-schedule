@@ -665,6 +665,9 @@ class Scenario:
     dedicated_support_threshold: int | None = None
     # Internal rule version; historical snapshots keep their original contract.
     dedicated_support_retention: bool = False
+    # Protect overlapping flight windows even when actual tasks do not overlap.
+    # Missing versions keep the historical task-window-only contract.
+    dedicated_overlap_protection: bool = False
     daily_role_limits: tuple[dict, ...] | None = None
 
 
@@ -2337,15 +2340,26 @@ def task_pair_conflict(scenario: Scenario, first: Task, second: Task) -> tuple[s
         numbers = "、".join(f.flight_no for f in scenario.flights
                            if f.id in shared_flights.intersection(task_dedicated_flight_ids(dedicated)))
         return "exclusive_same_flight", f"{numbers} 的 {dedicated.role_id} 已开启同航班专岗专人，不能由同一人兼做该航班其他岗位"
-    if scenario.flexible_task_release:
+    if scenario.flexible_task_release or scenario.dedicated_overlap_protection:
+        flights = {f.id: f for f in scenario.flights}
         for dedicated, other in ((first, second), (second, first)):
             for identity in task_dedicated_flight_ids(dedicated):
-                if identity in task_flight_ids(other):
-                    continue  # Same-flight exclusivity was checked above.
-                flight = next((f for f in scenario.flights if f.id == identity), None)
-                if flight and flight.window_start < other.end and other.start < flight.window_end:
+                flight = flights.get(identity)
+                if flight is None:
+                    continue
+                other_ids = task_flight_ids(other)
+                overlapping_flight = scenario.dedicated_overlap_protection and any(
+                    target != identity and target in flights
+                    and flight.window_start < flights[target].window_end
+                    and flights[target].window_start < flight.window_end
+                    for target in other_ids)
+                occupied_window = (scenario.flexible_task_release and identity not in other_ids
+                                   and flight.window_start < other.end and other.start < flight.window_end)
+                if overlapping_flight or occupied_window:
                     if dedicated_group_support_permitted(scenario, identity, other):
                         continue
+                    if overlapping_flight:
+                        return 'dedicated_flight_overlap', f'{flight.flight_no} 的 {dedicated.role_id} 为专岗，不能兼做保障时段重叠航班的岗位；超过支援阈值后每班至少留一名专岗人员，其余才可支援'
                     return 'dedicated_flight_overlap', f'{flight.flight_no} 的 {dedicated.role_id} 为专岗，须保障到航班结束，不能在该时段安排其他岗位'
     rule = work_pair_rule(scenario,first,second,'same-flight') if shared_flights else None
     if rule and rule['mode'] == 'separate':

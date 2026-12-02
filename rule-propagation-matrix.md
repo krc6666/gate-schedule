@@ -1191,3 +1191,15 @@ Owner确认缺人先出其余安全安排；仅草稿允许coverage_shortfall，
 输入及匹配唯一owner为domain.validate_duty_evening_preferences/duty_evening_task_groups。dutyRoster.eveningPreferences为有序航班岗位备选；缺字段保留、空列表清空。统计页统一草稿保存；Workbench和configuration_transfer保留旧页/文件缺项。候选沿eligible_task_member不放宽资格/可用性；solver覆盖后奖励最佳命中，轻松班次递归携带同一偏好。人工/后置不硬锁偏好；validator继续复查现有资格、冲突与覆盖，无新增硬规则。生成消息说明实际命中或未满足；正式快照保持。
 
 可见Excel“值班岗位优先”、JSON、完整备份与云文档携带完整配置；旧云不补字段。test_duty_evening验证首选、备选、无需求、停用、覆盖优先、人工破坏、导出空库导入重开实际使用、旧格式保留和显式清空。duty-evening-acceptance验证统一保存/失败保留、调序/启停/删除、1440与390宽度、实际求解、Excel空库迁移、云重登与旧正式保持；dev.py与静态WASM均通过。最终全量和资源核对见plan。
+
+## 专岗重叠航班保护（2026-12-02）
+
+| 消费层 | 本次传播与验收 |
+| --- | --- |
+| 输入事实 | 航班保障窗口、真实任务覆盖身份、专岗标记由domain拥有；新增内部dedicatedOverlapProtection版本，新建/明确重排启用，旧快照缺省关闭以保留历史 |
+| 候选池/人工修改 | candidate_options与slot_issues消费最终校验，不能以具体任务时间错开绕过航班窗口保护 |
+| 求解器 | task_pair_conflict统一判断直接重叠窗口，阈值及至少留一人沿现有聚合约束 |
+| 最终校验 | 同一领域冲突；先合法后强填跨班必须检出，达到阈值但全员出援仍拒绝 |
+| 存储/恢复 | Scenario JSON、当前计划版本、新建/替换/完整配置导入、明确重排、归档引用逐项传播；旧正式不升级 |
+| 输出/界面 | 专岗与阈值说明更新；班表/历史/Excel消费已校验结果，不另算保护或修改归档 |
+| 测试 | 任务错开反例、阈值等于/超过、留一可出两、资格/实际时间/支援模式反向、共享身份/首尾相接/跨日、迁移/重开/浏览器已通过；全量887项、隔离提交72项后端/151项前端、dev.py与静态WASM；证据见.tmp/dedicated-flight-protection及plan/history |

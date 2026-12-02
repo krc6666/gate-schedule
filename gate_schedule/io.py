@@ -8,6 +8,8 @@ from .domain import validate_support_settings, dedicated_support_threshold, vali
 
 
 def scenario_from_dict(data: dict) -> Scenario:
+    if 'dedicatedOverlapProtection' in data and type(data['dedicatedOverlapProtection']) is not bool:
+        raise ValueError('专岗重叠航班保护规则版本须为布尔值')
     if 'dedicatedSupportRetention' in data and type(data['dedicatedSupportRetention']) is not bool:
         raise ValueError('专岗留守规则版本须为布尔值')
     flights = tuple(
@@ -66,6 +68,7 @@ def scenario_from_dict(data: dict) -> Scenario:
         support_settings=validate_support_settings(data.get('supportSettings')),
         dedicated_support_threshold=dedicated_support_threshold(data['dedicatedSupportThreshold']) if 'dedicatedSupportThreshold' in data else None,
         dedicated_support_retention=data.get('dedicatedSupportRetention', False),
+        dedicated_overlap_protection=data.get('dedicatedOverlapProtection', False),
         daily_role_limits=tuple(validate_daily_role_limits(data['dailyRoleLimits'])) if 'dailyRoleLimits' in data else None,
         minimum_transition_minutes=data.get("minimumTransitionMinutes", 0),
         release_policy=policy, phase_handoffs=tuple(tuple(pair) for pair in data.get("phaseHandoffs", ())),
@@ -129,6 +132,7 @@ def scenario_to_dict(scenario: Scenario) -> dict:
         **({'dedicatedSupportThreshold': scenario.dedicated_support_threshold} if scenario.dedicated_support_threshold is not None else {}),
         **({'dailyRoleLimits': list(scenario.daily_role_limits)} if scenario.daily_role_limits is not None else {}),
         **({'dedicatedSupportRetention': True} if scenario.dedicated_support_retention else {}),
+        **({'dedicatedOverlapProtection': True} if scenario.dedicated_overlap_protection else {}),
         **({'workRules': scenario.work_rules} if scenario.work_rules is not None else {}),
         **({'taskHandoffs': list(scenario.task_handoffs)} if scenario.task_handoffs else {}),
         **({'dedicatedFlightProtection': True} if scenario.dedicated_flight_protection else {}),
