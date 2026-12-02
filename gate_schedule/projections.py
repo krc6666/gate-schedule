@@ -12,6 +12,7 @@ from .domain import (
     Scenario,
     format_minutes,
     task_timing_label,
+    task_automatic_enabled,
 )
 from .io import parse_minutes
 
@@ -124,7 +125,7 @@ def task_matrix(scenario: Scenario, assignments: tuple[Assignment, ...]) -> dict
             columns = [flights[identity] for identity in task.covered_flight_ids]
         for column in columns:
             matrix[task.role_id][column].append(
-                {"task_id": task.id, "start": task.start, "end": task.end, "timing_mode": task.timing_mode, "timing_label": task_timing_label(task, scenario), "members": names_by_task[task.id]}
+                {"task_id": task.id, "start": task.start, "end": task.end, "timing_mode": task.timing_mode, "timing_label": task_timing_label(task, scenario), "members": names_by_task[task.id], **({'automatic_enabled': False} if not task_automatic_enabled(scenario, task) else {})}
             )
     return {role_id: dict(columns) for role_id, columns in matrix.items()}
 

@@ -25,9 +25,9 @@ function previousBoard(previous: Plan): string {
     const pending = cell && previous.formalCellDrafts?.[cell.id];
     const groups = segments.map(segment => {
       const task = schedule.tasks.find(t => t.id === segment.task_id);
-      return [...segment.members, ...Array(Math.max(0, (task?.requiredCount ?? 0) - segment.members.length)).fill("待安排")].join(" / ");
-    }).filter((names, index, all) => !index || names !== all[index - 1]);
-    const text = pending ? `${pending}（待完善）` : groups.join(" / ") || (cell?.rawValue ? `${cell.rawValue}（待配置）` : cell && (cell.requiredCountOverride ?? day?.roleConfigs.find(r => r.roleName === role)?.requiredCount) !== 0 ? "待配置" : "");
+      return [...segment.members, ...Array(Math.max(0, (segment.automatic_enabled === false ? 0 : task?.requiredCount ?? 0) - segment.members.length)).fill("待安排")].join(" / ");
+    }).filter(Boolean).filter((names, index, all) => !index || names !== all[index - 1]);
+    const text = pending ? `${pending}（待完善）` : groups.join(" / ") || (segments.length ? "" : cell?.rawValue ? `${cell.rawValue}（待配置）` : cell && (cell.requiredCountOverride ?? day?.roleConfigs.find(r => r.roleName === role)?.requiredCount) !== 0 ? "待配置" : "");
     const issues = (previous.formalIssues ?? []).filter(issue => (!!cell && issue.taskId === cell.id) || segments.some(s => s.task_id === issue.taskId || issue.relatedTaskIds?.includes(s.task_id)));
     const conflict = issues.some(issue => needsRedWarning(issue, schedule));
     const vacancy = issues.some(issue => issue.code === "coverage_shortfall" || issue.severity === 'warning');

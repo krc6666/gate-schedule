@@ -884,9 +884,9 @@ function scheduleHtml(p: Plan | null): string {
       const task = schedule.tasks.find(t => t.id === segment.task_id)!;
       const assignments = (viewingFormal ? schedule.assignments : p.draft).filter(a => a.taskId === task.id);
       const names = assignments.map(a => schedule.members.find(m => m.id === a.memberId)?.name ?? a.memberId);
-      while (names.length < task.requiredCount) names.push("待安排");
+      while (segment.automatic_enabled !== false && names.length < task.requiredCount) names.push("待安排");
       return names.join(" / ");
-    }).filter((names, index, all) => !index || names !== all[index - 1]);
+    }).filter(Boolean).filter((names, index, all) => !index || names !== all[index - 1]);
     const names = groups.join(" / ");
     const cellIssues = shownIssues.filter(issue => issue.taskId === cell?.id || merged && p.day.cells.some(c => c.roleName === role && merged.columns.includes(c.flightNo) && c.id === issue.taskId) || segments.some(s => s.task_id === issue.taskId || issue.relatedTaskIds?.includes(s.task_id)));
     const hasIssue = cellIssues.length > 0;
@@ -896,8 +896,8 @@ function scheduleHtml(p: Plan | null): string {
       const pending = cell && p.formalCellDrafts?.[cell.id];
       const text = pending ? `${pending}（待完善）` : segments.map(segment => {
         const task = schedule.tasks.find(t=>t.id===segment.task_id);
-        return segment ? [...segment.members,...Array(Math.max(0,(task?.requiredCount ?? 0)-segment.members.length)).fill("待安排")].join(" / ") : "";
-      }).join(" / ") || (cell?.rawValue ? `${cell.rawValue}（待配置）` : cell && (cell.requiredCountOverride ?? p.day.roleConfigs.find(r=>r.roleName===role)?.requiredCount) !== 0 ? "待配置" : "");
+        return segment ? [...segment.members,...Array(Math.max(0,(segment.automatic_enabled === false ? 0 : task?.requiredCount ?? 0)-segment.members.length)).fill("待安排")].join(" / ") : "";
+      }).filter(Boolean).join(" / ") || (segments.length ? "" : cell?.rawValue ? `${cell.rawValue}（待配置）` : cell && (cell.requiredCountOverride ?? p.day.roleConfigs.find(r=>r.roleName===role)?.requiredCount) !== 0 ? "待配置" : "");
       const display = [text, ...(cell ? notes?.[cell.id] ?? [] : [])].filter(Boolean).join(' / ');
       return `<td ${span} class="${hasConflict ? "schedule-cell-conflict" : hasVacancy ? "schedule-cell-vacancy" : ""}" title="${html(cellIssues.map(i=>i.message).join("；"))}">${html(display)}${hasIssue ? '<span class="archive-cell-warning" aria-label="归档问题"> !</span>' : ""}</td>`;
     }
@@ -907,14 +907,14 @@ function scheduleHtml(p: Plan | null): string {
       const members = p.draft.filter(a => a.taskId === task.id).map(a => a.memberId);
       const key = JSON.stringify([members, task.requiredCount]);
       const last = grouped.at(-1);
-      if (last?.key === key) last.ids.push(task.id); else grouped.push({ ids: [task.id], members, key, count: task.requiredCount });
+      if (last?.key === key) last.ids.push(task.id); else grouped.push({ ids: [task.id], members, key, count: s.automatic_enabled === false ? 0 : task.requiredCount });
     }
     const nameChip = (id: string, name: string, ids: string[], pendingCell?: string) => `<span class="schedule-name" contenteditable="false" draggable="${!edits.dayDirty}" data-drag-member="${html(id)}" data-task-ids="${html(JSON.stringify(ids))}" ${pendingCell ? `data-drag-cell="${html(pendingCell)}"` : ""} data-drop-member="${html(id)}"><span class="schedule-drag-handle" data-drag-handle role="button" tabindex="0" aria-label="拖动 ${html(name)}" title="按住拖动到另一岗位；拖到姓名上交换"><svg viewBox="0 0 12 18" width="10" height="15" aria-hidden="true"><path d="M3 3h1m4 0h1M3 9h1m4 0h1M3 15h1m4 0h1" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span>${html(name)}</span>`;
     const contents = grouped.map(group => Array.from({ length: Math.max(group.count, group.members.length) }, (_, i) => {
       const id = group.members[i];
       const name = schedule.members.find(m => m.id === id)?.name ?? id;
       return id ? nameChip(id, name, group.ids) : '<span class="unfilled-name" aria-label="待安排">待安排</span>';
-    }).join(' / ')).join(' / ');
+    }).join(' / ')).filter(Boolean).join(' / ');
     const pending = cell ? edits.cells.get(cell.id) ?? p.cellDrafts?.[cell.id] : undefined;
     let pendingContents = pending === undefined ? contents : edits.cells.has(cell!.id) ? html(pending) : pending.split(/[/／、,，;；\n]+/).map(name => name.trim()).filter(Boolean).map(name => {
       const id = p.memberIds[name];

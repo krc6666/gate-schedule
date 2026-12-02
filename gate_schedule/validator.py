@@ -8,6 +8,7 @@ from .domain import validate_coverage_role_order, coverage_order_weights, covera
 from .domain import flexible_baggage_task, baggage_pool_window
 from .domain import minimum_flight_issues, selected_flight_issues
 from .domain import unfilled_task_release_reason
+from .domain import task_automatic_enabled
 
 
 def validate_scenario(scenario: Scenario) -> list[ValidationIssue]:
@@ -213,7 +214,7 @@ def _validate_schedule_rules(scenario: Scenario, assignments: tuple[Assignment, 
 
     for task in scenario.tasks:
         assigned = assignments_by_task[task.id]
-        if len(assigned) < task.required_count:
+        if len(assigned) < task.required_count and task_automatic_enabled(scenario, task):
             reason = unfilled_task_release_reason(scenario, task, assignments)
             from .domain import daily_role_limit_shortfall_reason
             reason = daily_role_limit_shortfall_reason(scenario, task, assignments) or reason
@@ -222,7 +223,7 @@ def _validate_schedule_rules(scenario: Scenario, assignments: tuple[Assignment, 
         if len(assigned) > task.required_count:
             issues.append(ValidationIssue("coverage_exceeded", f"任务 {task.id} 超出内部人数需求", task.id))
         for member_id in task.locked_member_ids:
-            if member_id not in assigned:
+            if member_id not in assigned and task_automatic_enabled(scenario, task):
                 issues.append(ValidationIssue("lock_missing", f"任务 {task.id} 未保持锁定人员 {member_id}", task.id, member_id))
 
     for member_id, task_ids in assignments_by_member.items():
@@ -277,6 +278,8 @@ def validate_schedule(scenario: Scenario, assignments: tuple[Assignment, ...]) -
         by_task[a.task_id].append(a.member_id)
     signature = coverage_signature(scenario, assignments)
     for target in scenario.tasks:
+        if not task_automatic_enabled(scenario, target):
+            continue
         weight = weights.get(target.role_id, 0)
         if not weight or len(by_task[target.id]) >= target.required_count:
             continue

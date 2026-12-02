@@ -1,3 +1,4 @@
+import {baggageEnabledAcceptance} from './baggage-enabled-acceptance.mjs';
 import {airlineFlowAcceptance} from './airline-flow-acceptance.mjs';
 import {personnelNumberingAcceptance} from './personnel-numbering-acceptance.mjs';
 import {excelLayoutAcceptance} from './excel-layout-acceptance.mjs';
@@ -115,7 +116,7 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
       ['-B',join(repo,'dev.py'),'--no-browser','--port',String(port)],
       {cwd:repo,windowsHide:true,env:{...process.env,PYTHONIOENCODING:'utf-8',TEMP:join(repo,'.tmp'),TMP:join(repo,'.tmp'),VITE_SUPABASE_URL:`http://127.0.0.1:${server.address().port}`,VITE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test'},stdio:['ignore','pipe','pipe']});
     for(const stream of [launcher.stdout,launcher.stderr])stream.on('data',chunk=>{launcherOutput=(launcherOutput+chunk.toString()).slice(-16000)});
-    t.after(()=>{try{if(launcher.exitCode===null){if(process.platform==='win32')execFileSync('taskkill',['/PID',String(launcher.pid),'/T','/F'],{stdio:'ignore'});else launcher.kill('SIGINT')}}catch(error){console.error('dev.py test cleanup failed:',String(error));throw error;}});
+    t.after(()=>{try{if(launcher.exitCode===null){if(process.platform==='win32')execFileSync('taskkill',['/PID',String(launcher.pid),'/T','/F'],{stdio:'ignore'});else launcher.kill('SIGINT')}}catch(error){try{process.kill(launcher.pid,0)}catch(probe){if(probe.code==='ESRCH')return}console.error('dev.py test cleanup failed:',String(error));throw error;}});
     pageUrl=`http://127.0.0.1:${port}/`;
     await until(async()=>{
       if(launcher.exitCode!==null)throw Error('dev.py exited: '+launcherOutput);
@@ -161,7 +162,7 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
   // Keep the familiar entry name visible while its editor is collapsed.
   // This exercises the actual dev.py entry when GATE_TEST_CLOUD_DEV=1.
   const beforeRuleNavigation=await evaluate('fetch("/api/groups/A/workspace/backup").then(r=>r.json())');
-  if(process.env.GATE_TEST_AIRLINE_FLOW_ONLY==='1'||process.env.GATE_TEST_PERSONNEL_NUMBERING_ONLY==='1'||process.env.GATE_TEST_EXCEL_LAYOUT_ONLY==='1'||process.env.GATE_TEST_DUTY_SUMMARY_ONLY==='1'||process.env.GATE_TEST_ROLE_COLUMN_ONLY==='1'||process.env.GATE_TEST_CURRENT_SCHEDULE_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TEMPLATE_ONLY==='1'||process.env.GATE_TEST_DAILY_LIMITS_ONLY==='1'||process.env.GATE_TEST_DUTY_PERSONNEL_ONLY==='1'||process.env.GATE_TEST_DUTY_EVENING_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TIMING_ONLY==='1'||process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'||process.env.GATE_TEST_ROLE_TIMING_ONLY==='1'||process.env.GATE_TEST_SUPPORT_MODE_ONLY==='1'||process.env.GATE_TEST_HALF_REST_ONLY==='1'||process.env.GATE_TEST_CELL_NOTES_ONLY==='1'||process.env.GATE_TEST_TWO_BAGGAGE_ONLY==='1'||process.env.GATE_TEST_FLEXIBLE_RELEASE_ONLY==='1'||process.env.GATE_TEST_FORBIDDEN_SELECTION_ONLY==='1'){
+  if(process.env.GATE_TEST_BAGGAGE_ENABLED_ONLY==='1'||process.env.GATE_TEST_AIRLINE_FLOW_ONLY==='1'||process.env.GATE_TEST_PERSONNEL_NUMBERING_ONLY==='1'||process.env.GATE_TEST_EXCEL_LAYOUT_ONLY==='1'||process.env.GATE_TEST_DUTY_SUMMARY_ONLY==='1'||process.env.GATE_TEST_ROLE_COLUMN_ONLY==='1'||process.env.GATE_TEST_CURRENT_SCHEDULE_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TEMPLATE_ONLY==='1'||process.env.GATE_TEST_DAILY_LIMITS_ONLY==='1'||process.env.GATE_TEST_DUTY_PERSONNEL_ONLY==='1'||process.env.GATE_TEST_DUTY_EVENING_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TIMING_ONLY==='1'||process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'||process.env.GATE_TEST_ROLE_TIMING_ONLY==='1'||process.env.GATE_TEST_SUPPORT_MODE_ONLY==='1'||process.env.GATE_TEST_HALF_REST_ONLY==='1'||process.env.GATE_TEST_CELL_NOTES_ONLY==='1'||process.env.GATE_TEST_TWO_BAGGAGE_ONLY==='1'||process.env.GATE_TEST_FLEXIBLE_RELEASE_ONLY==='1'||process.env.GATE_TEST_FORBIDDEN_SELECTION_ONLY==='1'){
     const state=group=>evaluate(`fetch('/api/groups/${group}/workspace').then(r=>r.json())`);
     const command=async(group,action,payload={},planId)=>{
       const current=await state(group);
@@ -173,7 +174,9 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
       await click('.cloud-more summary');await click('#cloud-logout');await until(()=>holder==='','释放隔离会话');
       await evaluate('location.reload();true');await login();await ready();
     };
-    if(process.env.GATE_TEST_AIRLINE_FLOW_ONLY==='1'){
+    if(process.env.GATE_TEST_BAGGAGE_ENABLED_ONLY==='1'){
+      await baggageEnabledAcceptance({command,state,evaluate,reload,call,directory});
+    }else if(process.env.GATE_TEST_AIRLINE_FLOW_ONLY==='1'){
       await airlineFlowAcceptance({command,state,evaluate,reload,call,directory});
     }else if(process.env.GATE_TEST_PERSONNEL_NUMBERING_ONLY==='1'){
       await personnelNumberingAcceptance({command,state,evaluate,reload,call,directory});

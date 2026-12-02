@@ -1016,8 +1016,10 @@ def export_imported_schedule(day: ImportedDay, scenario: Scenario, assignments: 
 def _roster_names(segments, tasks, *, role):
     values = []
     for segment in segments:
-        names = ' / '.join([*segment['members'], *['待安排'] * max(0, tasks[segment['task_id']].required_count-len(segment['members']))])
-        values.append((f"{segment['timing_label']} " if len(segments)>1 and role != '大件行李拦截' else '') + names)
+        count = tasks[segment['task_id']].required_count if segment.get('automatic_enabled', True) else 0
+        names = ' / '.join([*segment['members'], *['待安排'] * max(0, count-len(segment['members']))])
+        if names:
+            values.append((f"{segment['timing_label']} " if len(segments)>1 and role != '大件行李拦截' else '') + names)
     return (' / ' if role == '大件行李拦截' else '\n').join(values)
 
 

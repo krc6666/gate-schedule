@@ -25,3 +25,17 @@ test('切换只修改统一大件设置，不复制接续规则',()=>{
   controls.get('[data-baggage-two-person-role]').onchange({target:{value:'大件2'}});
   assert.equal(rules.baggageWindow.twoPersonSecondRole,'大件2');
 });
+
+test('大件总开关默认开启，关闭保留轮换设置且允许手填计轮次',()=>{
+  const rules={pairs:[],baggage:[],baggageWindow:{...windowRule}};
+  assert.match(baggageWindowHtml({baggageWindowDefaults:windowRule},rules),/data-baggage-enabled checked/);
+  const controls=new Map(['[data-baggage-enabled]','[data-baggage-window-enabled]','[data-baggage-time-basis]'].map(k=>[k,{}]));
+  bindBaggageWindow({querySelector:q=>controls.get(q),querySelectorAll:()=>[]},{baggageWindowDefaults:windowRule},fn=>fn(rules));
+  controls.get('[data-baggage-enabled]').checked=false;
+  controls.get('[data-baggage-enabled]').onchange();
+  assert.equal(rules.baggageEnabled,false);
+  assert.deepEqual(rules.baggageWindow,windowRule);
+  const markup=baggageWindowHtml({baggageWindowDefaults:windowRule},rules);
+  assert.match(markup,/空岗不报警/);
+  assert.match(markup,/手动填人、保存并正常计轮次/);
+});

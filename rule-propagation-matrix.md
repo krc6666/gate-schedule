@@ -1,3 +1,17 @@
+# 大件行李拦截启用开关传播（2026-12-02）
+
+| 消费点 | 合同与证据 |
+| --- | --- |
+| 输入事实 | domain.task_automatic_enabled消费workRules.baggageEnabled，布尔、缺省true；总开关独立于人数计算开关，关闭保留时段与轮换设置。 |
+| 候选与求解 | solver关闭大件自动候选及强制固定/覆盖，domain覆盖目标不包含关闭大件；其他岗位原规则保持。人工候选不受自动开关禁止。 |
+| 人工与后置修改 | 原轮次任务保留；workbench允许关闭时只填部分轮次，姓名生成真实assignment；清空、撤销、归档和原次数统计继续消费真实安排。 |
+| 最终校验 | validator仅豁免关闭大件的空岗与未填固定；资格、出勤、冲突、同段每轮分人及超额保持，反向注入无资格与同人两轮仍检出。 |
+| 输出 | projections提供automatic_enabled=false，页面/归档/上一班对照及Excel空轮留空；实际人名正常显示，旧归档按原快照。 |
+| 配置传播 | 长期/当天workRules→重新排班/当前→归档；完整Excel的岗位搭配设置表记录长期/当天总开关，空库导入及重开生效。备份、云JSON沿原通道。旧保存/导入缺字段保留目标值，空库true；非法值拒绝且不改原资料。 |
+| 验证 | tests/test_baggage_enabled覆盖开关/手填/迁移/恢复/旧格式/当天独立/坏值；baggage-enabled-acceptance沿dev.py和静态WASM验证实际页面、计数、Excel、模拟云重登与A/B。具体结果见plan/history。 |
+
+---
+
 # 账号审批与只读传播（2026-12-01）
 
 已存monthAnchors兼容前置：domain唯一验证→duty_month_anchor/duty_statistics读取生效→duty_excel/configuration_transfer迁移→workbench旧设置保留及直接导入日期复查→本组导出/重开。旧手调保留原日期，新导入不能绕过当前工作班日期。tests/test_cloud_account_compatibility覆盖实际旧云字段、只读不写、Excel→空库→重开效果、旧保存保留及恶意越日期导入拒绝；不带入其他自动日期对齐功能。

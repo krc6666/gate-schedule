@@ -137,7 +137,7 @@ def _apply_configuration(state, payload):
                     retained_chain_count=len(retained)
                     incoming.extend(retained)
             if key == 'workRules':
-                for field in ('separationGroups','forbiddenHandoffs','baggageWindow'):
+                for field in ('separationGroups','forbiddenHandoffs','baggageWindow','baggageEnabled'):
                     if field not in incoming and field in state.get('workRules', {}):
                         incoming[field] = deepcopy(state['workRules'][field])
                 window = incoming.get('baggageWindow')

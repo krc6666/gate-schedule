@@ -43,6 +43,7 @@ from .configuration_status import generation_context, configuration_status
 from .workspace_workflow import plan_for_date, history_plan_ids, carry_flights, carry_attendance, clear_history, prepare_replacement
 from .domain import COVERAGE_PRIORITIES, task_coverage_priority, single_switch_role_settings
 from .domain import template_required_count
+from .domain import task_automatic_enabled
 from .domain import dedicated_support_threshold, validate_daily_role_limits
 from .domain import validate_work_rules, suggested_work_rules, grouped_work_rules, task_handoff_options, empty_work_rules
 
@@ -358,6 +359,8 @@ class Workbench:
             self._save_preferences(state, payload)
             if 'workRules' in payload:
                 rules = deepcopy(payload['workRules'])
+                if 'baggageEnabled' in state.get('workRules', {}):
+                    rules.setdefault('baggageEnabled', state['workRules']['baggageEnabled'])
                 window = rules.get('baggageWindow')
                 if isinstance(window, dict):
                     window.setdefault('timeBasis', (state.get('workRules', {}).get('baggageWindow') or {}).get('timeBasis', 'flight-window'))
@@ -1030,7 +1033,8 @@ class Workbench:
             plan["message"] = "姓名已保存为待完善记录，请确认该格岗位人数、工作方式和当天人员" if names else "手填文字已保存，仅供显示和导出，不计入排班及统计"
             return
         total = sum(tasks[s["task_id"]].required_count for s in segments)
-        if len(segments) > 1 and names and len(names) != total:
+        manual_only = bool(segments) and all(not task_automatic_enabled(scenario, tasks[s['task_id']]) for s in segments)
+        if len(segments) > 1 and names and len(names) != total and not (manual_only and len(names) < total):
             if notes:
                 plan.setdefault('cellDrafts', {})[cell['id']] = ' / '.join(names)
                 affected = {s['task_id'] for s in segments}

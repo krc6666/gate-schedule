@@ -121,6 +121,8 @@ def write_work_rules(book, settings, day, rotation_minutes, rotation_enabled):
     for label,rules in [('长期',settings),('当天',day.get('workRules') if day.get('workRulesOverride') else None)]:
         if rules is None:
             continue
+        if 'baggageEnabled' in rules:
+            meta.append([label+'启用大件行李拦截', '是' if rules['baggageEnabled'] else '否'])
         if 'baggageWindow' in rules:
             window=rules['baggageWindow']
             windows.append([label,'是' if window is not None else '否',
@@ -179,6 +181,12 @@ def read_work_rules(book, data):
     if meta.get('格式版本') != 1 or meta.get('当天独立设置') not in {'是','否'}:
         raise ValueError('岗位搭配版本或当天设置标记无效')
     by_scope = {'长期':empty_work_rules(),'当天':empty_work_rules()}
+    for label, rules in by_scope.items():
+        key = label+'启用大件行李拦截'
+        if key in meta:
+            if meta[key] not in {'是', '否'}:
+                raise ValueError('大件行李拦截启用须为是或否')
+            rules['baggageEnabled'] = meta[key] == '是'
     if BAGGAGE_WINDOW_SHEET in found:
         for rules in by_scope.values():rules['baggageWindow']=None
         seen=set()

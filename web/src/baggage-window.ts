@@ -6,6 +6,9 @@ export function baggageWindowHtml(state:State,rules:WorkRules,coverage?:BaggageC
   const value=setting??defaults;
   const byWindow=value.timeBasis==='flight-window';
   return `<section class="baggage-window"><h3>大件保障时段与轮换</h3>
+    <label class="switch-label"><input type="checkbox" data-baggage-enabled ${rules.baggageEnabled!==false?'checked':''}/>启用大件行李拦截</label>
+    <p class="section-note">${rules.baggageEnabled===false?'已关闭：重新排班不自动安排大件人员，空岗不报警；仍可在排班页手动填人、保存并正常计轮次。原轮换设置保留。':'开启后按现有大件规则自动安排；关闭后可留空，也可手动填人并计轮次。'}保存配置并重新排班后生效，已归档记录保留。</p>
+    <div ${rules.baggageEnabled===false?'hidden':''}>
     <label class="switch-label"><input type="checkbox" data-baggage-window-enabled ${setting?'checked':''}/>按保障时段计算轮换人数</label>
     <div class="form-grid">
     <label>时间依据<select data-baggage-time-basis ${setting?'':'disabled'}><option value="flight-window" ${byWindow?'selected':''}>航班保障窗口（按已填开始、结束）</option><option value="departure-offsets" ${!byWindow?'selected':''}>提前量计算（开检至截载）</option></select></label>
@@ -21,10 +24,12 @@ export function baggageWindowHtml(state:State,rules:WorkRules,coverage?:BaggageC
     <p class="section-note">${value.handoffMode==='flexible'?'大件为共享池，轮换时刻供参考，可按接机等接续需要提前交接；人数和每轮分人仍按上述规则计算。较早/较晚在池内重叠航班中比较，不绑定某一架航班。':'固定模式按各轮实际起止检查，不能在这一轮结束后倒接已经结束的航班。'}</p>
     ${setting&&coverage?`<div class="baggage-window-preview"><strong>已保存规则的计算预览 · ${coverage.requiredPeople} 轮值人次</strong>
     ${coverage.groups.map(g=>`<p>${g.flights.map(html).join(' / ')}：${html(g.start)}—${html(g.end)}，${g.requiredPeople} 名不同人员</p><ol>${g.turns.map(t=>`<li>${html(t.role??'')} · ${value.handoffMode==='flexible'?'参考 ':''}${html(t.start)}—${html(t.end)}</li>`).join('')}</ol>`).join('')||'<p>当前日期没有需要大件保障的航班。</p>'}</div>`:''}
-    <p class="section-note">修改后统一保存配置并重新排班；预览按已保存规则计算，未保存的改动尚未计算，当前班表和正式历史不会被预览改写。</p></section>`;
+    <p class="section-note">修改后统一保存配置并重新排班；预览按已保存规则计算，未保存的改动尚未计算，当前班表和正式历史不会被预览改写。</p></div></section>`;
 }
 
 export function bindBaggageWindow(container:HTMLElement,state:State,modify:(fn:(r:WorkRules)=>void,repaint?:boolean)=>void):void {
+  const active=container.querySelector<HTMLInputElement>('[data-baggage-enabled]');
+  if(active)active.onchange=()=>modify(r=>{r.baggageEnabled=active.checked;},true);
   const enabled=container.querySelector<HTMLInputElement>('[data-baggage-window-enabled]');
   if(!enabled)return;
   enabled.onchange=()=>modify(r=>{r.baggageWindow=enabled.checked?structuredClone(state.baggageWindowDefaults!):null;},true);

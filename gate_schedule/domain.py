@@ -823,6 +823,11 @@ def validate_coverage_priorities(items, role_names=None):
         seen.add(role)
 
 
+def task_automatic_enabled(scenario: Scenario, task: Task) -> bool:
+    """Manual baggage turns remain real work when automatic staffing is off."""
+    return task.role_id != '大件行李拦截' or (scenario.work_rules or {}).get('baggageEnabled', True)
+
+
 def task_coverage_priority(scenario: Scenario, task: Task) -> str:
     """One role policy applies across flights, shared tasks and rotation segments."""
     return dict(scenario.coverage_priorities).get(task.role_id, 'normal')
@@ -867,9 +872,11 @@ def coverage_task_groups(scenario: Scenario) -> tuple[tuple[Task, ...], ...]:
     ends = {f.id: f.window_end for f in scenario.flights}
     by_end = {}
     for task in scenario.tasks:
+        if not task_automatic_enabled(scenario, task):
+            continue
         end = min((ends[f] for f in task_flight_ids(task)), default=task.end)
         by_end.setdefault(end, []).append(task)
-    dedicated = tuple(t for t in scenario.tasks if t.exclusive_same_flight)
+    dedicated = tuple(t for t in scenario.tasks if t.exclusive_same_flight and task_automatic_enabled(scenario, t))
     groups = [dedicated] if dedicated else []
     for end in sorted(by_end):
         for priority in COVERAGE_PRIORITIES:
@@ -889,6 +896,8 @@ def coverage_shortage_windows(scenario: Scenario):
     flights = {f.id: f for f in scenario.flights}
     intervals = []
     for task in scenario.tasks:
+        if not task_automatic_enabled(scenario, task):
+            continue
         related = [flights[f] for f in task_flight_ids(task) if f in flights]
         intervals.append((min([task.start] + [f.window_start for f in related]),
                           max([task.end] + [f.window_end for f in related]), task))
@@ -1657,8 +1666,10 @@ def validate_baggage_window(value):
 
 
 def validate_work_rules(value, role_names=None):
-    if not isinstance(value, dict) or not {'pairs', 'baggage'} <= set(value) or set(value) - {'pairs','baggage','separationGroups','forbiddenHandoffs','baggageWindow'} or any(not isinstance(value[k], list) for k in value if k != 'baggageWindow'):
+    if not isinstance(value, dict) or not {'pairs', 'baggage'} <= set(value) or set(value) - {'pairs','baggage','separationGroups','forbiddenHandoffs','baggageWindow','baggageEnabled'} or any(not isinstance(value[k], list) for k in value if k not in {'baggageWindow','baggageEnabled'}):
         raise ValueError('岗位搭配设置须包含岗位关系和大件轮次去向')
+    if 'baggageEnabled' in value and type(value['baggageEnabled']) is not bool:
+        raise ValueError('大件行李拦截启用开关必须是布尔值')
     validate_baggage_window(value.get('baggageWindow'))
     seen_forbidden = set()
     for row in value.get('forbiddenHandoffs', []):

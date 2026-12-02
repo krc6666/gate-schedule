@@ -8,6 +8,7 @@ from .domain import Assignment, Scenario, SolveResult, task_pair_conflict, valid
 from .validator import validate_scenario
 from .domain import required_flight_members, required_selected_flights
 from .domain import eligible_task_member as _eligible
+from .domain import task_automatic_enabled
 from .domain import member_available, scarce_role_groups, half_rest_preparation_issues, coverage_task_groups, coverage_order_weights, coverage_shortage_windows, coverage_optimization_groups
 
 
@@ -25,6 +26,8 @@ def _infeasibility_diagnostics(scenario: Scenario) -> tuple[str, ...]:
             if not any(task_flight_ids(t) and _eligible(scenario, member, t) for t in scenario.tasks):
                 messages.append(f'{member.name}：当前资格、航班范围和时段内没有可安排的航班岗位')
     for task in scenario.tasks:
+        if not task_automatic_enabled(scenario, task):
+            continue
         candidates = [member for member in scenario.members if _eligible(scenario, member, task)]
         if len(candidates) < task.required_count:
             messages.append(f"任务 {task.id} 可用的合格内部人员不足：需要 {task.required_count}，仅有 {len(candidates)}")
@@ -148,6 +151,8 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
         control.stage("建立岗位与人员候选")
     variables: dict[tuple[str, str], cp_model.IntVar] = {}
     for task in scenario.tasks:
+        if not task_automatic_enabled(scenario, task):
+            continue
         for member in scenario.members:
             if _eligible(scenario, member, task):
                 variables[member.id, task.id] = model.new_bool_var(f"assign_{member.id}_{task.id}")
@@ -180,6 +185,9 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
             model.add(sum(duties) <= min(row['maxCount'], len(groups)))
     for task in scenario.tasks:
         candidates = [variable for (member_id, task_id), variable in variables.items() if task_id == task.id]
+        if not task_automatic_enabled(scenario, task):
+            missing_by_task[task.id] = task.required_count
+            continue
         if allow_partial:
             missing = model.new_int_var(0, task.required_count, f"missing_{task.id}")
             missing_by_task[task.id] = missing

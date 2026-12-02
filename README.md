@@ -231,3 +231,11 @@ npm.cmd run preview:cloud --prefix web
 授权发布前，在GitHub仓库Actions Variables设置两项同名公开配置；工作流先测本机浏览器，再构建云端成品。缺配置会阻止发布。push仅构建验证，deploy仅允许明确的workflow_dispatch；commit、push、公网部署分别需Owner明确授权，实际执行状态见plan.md。云端数据持久化不等于已有备份策略；继续保留原有完整导出/备份恢复工具，不新增公开链接或发布班表。
 
 验证：`python -B -m unittest discover -s tests -v`、`npm.cmd test --prefix web`、`npm.cmd run build:cloud --prefix web`。新增SQL测试使用PGlite真实PostgreSQL语义模拟Auth角色；新增Chrome测试使用模拟Supabase HTTP端点、真实SDK/Python/WASM工作台，测试成品隔离在build/cloud-mock。上述均须与真实Supabase登录/保存/恢复、真实公网验收分别报告，模拟通过不代表真实服务已验证。
+
+# 大件行李拦截开关（2026-12-02）
+
+在“规则→大件保障”勾选或取消“启用大件行李拦截”，保存配置后重新排班生效。开启沿现有规则；关闭后不自动安排大件，空着不报缺人。仍可在排班页手动输入人员并保存，正常计次数、导出和归档；资格与冲突仍检查。原轮换设置保留，重新开启即可继续使用，旧归档保持。
+
+开关随完整配置及备份迁移。先保存云端资料，再重启本仓dev.py并刷新页面加载新版。
+
+---
