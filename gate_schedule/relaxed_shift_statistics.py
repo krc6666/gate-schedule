@@ -47,10 +47,11 @@ def relaxed_shift_statistics(state, month=None, *, current=None, service_date=No
             row[key + 'Count'] = len(row[key + 'Dates'])
     people = list(rows.values())
     current_facts = daily.get(service_date, [])
-    summary = {'date': service_date, 'earlyDepartures': [], 'afternoonRest': []}
+    summary = {'date': service_date, 'earlyDepartures': [], 'afternoonRest': [], 'morningFree': []}
     for fact in current_facts:
         for flag, target, count in [('earlyDeparture', 'earlyDepartures', 'earlyDepartureCount'),
-                                     ('afternoonRest', 'afternoonRest', 'afternoonRestCount')]:
+                                     ('afternoonRest', 'afternoonRest', 'afternoonRestCount'),
+                                     ('morningFree', 'morningFree', 'morningFreeCount')]:
             if fact[flag]:
                 summary[target].append({**fact, 'monthlyCount': rows[fact['memberId']][count]})
     return {'revision': state['revision'], 'month': month, 'rows': people,

@@ -1101,8 +1101,9 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
   assert.equal((await state()).flightLibrary.find(f=>f.flightNo==='TEST102').roleNames.includes('临时引导岗'),false,'新通用岗位不自动加入其他航班');
   await mutate(()=>value('[data-template-demand="TEST101"][data-template-role="临时引导岗"]','0'));
   await mutate(()=>value('[data-template-demand="TEST101"][data-template-role="接机1"]','1'));
-  await click('[data-copy-template="TEST101"]');await value('[data-copy-target="TEST102"]',true,true);
-  await mutate(()=>click('#confirm-copy-template'));
+  await value('#copy-source-flight','TEST101');await value('#copy-target-flight','TEST102');
+  await evaluate('window.confirm=()=>true');
+  await mutate(()=>click('#copy-flight-roles'));
   assert.equal((await state()).flightLibrary.find(f=>f.flightNo==='TEST102').roles.find(r=>r.roleName==='接机1').requiredCount,1);
   assert.deepEqual((await (await fetch(`${baseUrl}/api/workspace/backup`)).json()).state.plans,plansBeforeTemplates,'长期配置不改旧草稿或正式历史');
   await click('[data-view="schedule"]');

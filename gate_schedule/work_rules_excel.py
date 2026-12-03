@@ -1,5 +1,6 @@
 """Visible Excel tables for work relations; domain owns all rule decisions."""
 from copy import deepcopy
+import json
 from .domain import empty_work_rules, validate_work_rules, task_handoff_options, task_handoff_key, format_minutes, FLOW_FLIGHT_SCOPES, FLOW_FLIGHT_SCOPE_LABELS
 
 PAIR_HEADER = ['设置范围','适用航班','来源岗位','目标岗位','适用关系','搭配方式']
@@ -10,6 +11,8 @@ GROUP_HEADER = ['设置范围','分组ID','组名称','适用航班','组内岗�
 LEGACY_SHEETS = {'岗位搭配设置','岗位搭配','大件接岗去向','当天接岗确认'}
 FORBIDDEN_SHEET = '禁止衔接'
 FORBIDDEN_HEADER = ['设置范围','来源航班','来源岗位','目标岗位','目标航班','启用']
+STAFFING_SHEET = '优先分人'
+STAFFING_HEADER = ['设置范围','适用航班','岗位一','岗位二','启用']
 BAGGAGE_WINDOW_SHEET = '大件保障规则'
 BAGGAGE_WINDOW_LEGACY_HEADER = ['设置范围','启用','模板结束前开检分钟','起飞前截载分钟','每人轮值分钟']
 BAGGAGE_WINDOW_TOLERANCE_HEADER = [*BAGGAGE_WINDOW_LEGACY_HEADER,'尾段宽限分钟']
@@ -18,7 +21,7 @@ BAGGAGE_WINDOW_HANDOFF_HEADER = [*BAGGAGE_WINDOW_BASIS_HEADER,'交接方式']
 BAGGAGE_WINDOW_HEADER = [*BAGGAGE_WINDOW_HANDOFF_HEADER,'两人时第2人的接续设置']
 TIME_BASES = {'flight-window':'航班保障窗口','departure-offsets':'提前量计算'}
 HANDOFF_MODES = {'fixed':'固定时段轮换','flexible':'按接续灵活交接'}
-SHEETS = LEGACY_SHEETS | {GROUP_SHEET,FORBIDDEN_SHEET,BAGGAGE_WINDOW_SHEET}
+SHEETS = LEGACY_SHEETS | {GROUP_SHEET,FORBIDDEN_SHEET,STAFFING_SHEET,BAGGAGE_WINDOW_SHEET}
 SCOPES = {'same-flight':'同航班','later-flight':'晚结束航班','after-baggage':'大件完成后'}
 MODES = {'separate':'必须分人','sequence':'先后接续','concurrent':'同时兼做'}
 FLOW_SCOPE_SHEET = '接续航班范围'
@@ -115,12 +118,20 @@ def write_work_rules(book, settings, day, rotation_minutes, rotation_enabled):
     forbidden = None
     if 'forbiddenHandoffs' in settings or (day.get('workRulesOverride') and 'forbiddenHandoffs' in (day.get('workRules') or {})):
         forbidden=book.create_sheet(FORBIDDEN_SHEET);forbidden.append(FORBIDDEN_HEADER)
+    staffing = None
+    if 'staffingPreferences' in settings or (day.get('workRulesOverride') and 'staffingPreferences' in (day.get('workRules') or {})):
+        staffing=book.create_sheet(STAFFING_SHEET);staffing.append(STAFFING_HEADER)
+        meta.append(['优先分人说明','岗位二留空表示岗位一优先独立安排，与当前保障时段的其他航班岗位比较；选两岗表示同航班组合优先分开。先让更多可用人员上岗，再减少兼任；不增加缺岗，不改变硬规则。缺人允许兼任，停用特例不回退，删除恢复继承。'])
     windows = None
     if 'baggageWindow' in settings or (day.get('workRulesOverride') and 'baggageWindow' in (day.get('workRules') or {})):
         windows=book.create_sheet(BAGGAGE_WINDOW_SHEET);windows.append(BAGGAGE_WINDOW_HEADER)
     for label,rules in [('长期',settings),('当天',day.get('workRules') if day.get('workRulesOverride') else None)]:
         if rules is None:
             continue
+        if 'staffingBalanceEnabled' in rules:
+            meta.append([label+'启用通用人员分担', '是' if rules['staffingBalanceEnabled'] else '否'])
+        if 'staffingBalanceFlights' in rules:
+            meta.append([label+'人员分担航班',json.dumps(rules['staffingBalanceFlights'],ensure_ascii=False)])
         if 'baggageEnabled' in rules:
             meta.append([label+'启用大件行李拦截', '是' if rules['baggageEnabled'] else '否'])
         if 'baggageWindow' in rules:
@@ -144,13 +155,14 @@ def write_work_rules(book, settings, day, rotation_minutes, rotation_enabled):
             for target in r['targets'] or [None]:
                 forbidden.append([label,'通用' if r['flightNo']=='*' else r['flightNo'],r['sourceRole'],
                     target['role'] if target else None,FLOW_SCOPES[target['flightScope']] if target else None,'是' if r['enabled'] else '否'])
+        for r in rules.get('staffingPreferences', []):
+            staffing.append([label,'通用' if r['flightNo']=='*' else r['flightNo'],r['firstRole'],r['secondRole'],'是' if r['enabled'] else '否'])
     handoffs = book.create_sheet('当天接岗确认'); handoffs.append(HANDOFF_HEADER)
     raw = deepcopy(day)
     if not raw.get('workRulesOverride'):
         raw['workRules'] = deepcopy(settings)
     scenario,_ = imported_day_to_scenario(imported_day_from_dict(raw),rotation_minutes,rotation_enabled)
     tasks = {t.id:t for t in scenario.tasks}; flights = {f.id:f.flight_no for f in scenario.flights}
-    import json
     for key in day.get('taskHandoffs',[]):
         try:
             a,b = json.loads(key)
@@ -182,6 +194,18 @@ def read_work_rules(book, data):
         raise ValueError('岗位搭配版本或当天设置标记无效')
     by_scope = {'长期':empty_work_rules(),'当天':empty_work_rules()}
     for label, rules in by_scope.items():
+        staffing_key = label+'启用通用人员分担'
+        if staffing_key in meta:
+            if meta[staffing_key] not in {'是', '否'}:
+                raise ValueError('通用人员分担启用须为是或否')
+            rules['staffingBalanceEnabled'] = meta[staffing_key] == '是'
+        scope_key=label+'人员分担航班'
+        if scope_key in meta:
+            try:
+                rules['staffingBalanceFlights']=json.loads(meta[scope_key])
+                validate_work_rules(rules)
+            except (ValueError,TypeError) as error:
+                raise ValueError('人员分担航班须为有效航班号列表') from error
         key = label+'启用大件行李拦截'
         if key in meta:
             if meta[key] not in {'是', '否'}:
@@ -236,6 +260,13 @@ def read_work_rules(book, data):
             if scope not in scopes:
                 raise ValueError('禁止衔接目标航班无效')
             entry['targets'].append(dict(role=target,flightScope=scopes[scope]))
+    if STAFFING_SHEET in found:
+        for rules in by_scope.values():rules['staffingPreferences']=[]
+        for label,flight,first,second,enabled in rows(STAFFING_SHEET,STAFFING_HEADER):
+            if label not in by_scope or enabled not in {'是','否'}:
+                raise ValueError('优先分人设置范围或开关无效')
+            by_scope[label]['staffingPreferences'].append(dict(flightNo='*' if flight=='通用' else flight,
+                firstRole=first,secondRole='' if second is None else second,enabled=enabled=='是'))
     if GROUP_SHEET in found:
         import re
         for rules in by_scope.values():

@@ -9,6 +9,7 @@ from .validator import validate_scenario
 from .domain import required_flight_members, required_selected_flights
 from .domain import eligible_task_member as _eligible
 from .domain import task_automatic_enabled
+from .domain import staffing_preference_scopes, staffing_balance_scopes, staffing_concentration_costs
 from .domain import member_available, scarce_role_groups, half_rest_preparation_issues, coverage_task_groups, coverage_order_weights, coverage_shortage_windows, coverage_optimization_groups
 
 
@@ -57,6 +58,45 @@ def _flight_participation_variables(model, scenario, variables, *, role_id=None)
                 model.add_max_equality(present, relevant)
                 result[member.id, flight.id] = present
     return result
+
+
+def _staffing_preference_costs(model, scenario, variables):
+    idle, shared, concentrated = [], [], []
+    concentration_bound = 0
+    general_scopes=staffing_balance_scopes(scenario)
+    scopes=(*staffing_preference_scopes(scenario,include_general=False), *((tasks,()) for tasks in general_scopes))
+    seen_participation=set()
+    for index, (tasks, pairs) in enumerate(scopes):
+        for member in scenario.members:
+            choices = [variables[member.id, t.id] for t in tasks if (member.id, t.id) in variables]
+            if choices:
+                present = model.new_bool_var(f'staffing_present_{index}_{member.id}')
+                model.add_max_equality(present, choices)
+                key=(member.id,frozenset(t.id for t in tasks))
+                if key not in seen_participation:
+                    idle.append(1 - present)
+                    seen_participation.add(key)
+                if not pairs and len(choices) > 2:
+                    # Two real duties permit one normal continuation. Penalize
+                    # only additional concentration, not every repeated cell.
+                    costs = staffing_concentration_costs(len(choices))
+                    count = model.new_int_var(0, len(choices), f'staffing_count_{index}_{member.id}')
+                    model.add(count == sum(choices))
+                    burden = model.new_int_var(0, costs[-1], f'staffing_burden_{index}_{member.id}')
+                    model.add_element(count, costs, burden)
+                    concentrated.append(burden)
+                    concentration_bound += costs[-1]
+            for first, second in pairs:
+                a, b = variables.get((member.id, first)), variables.get((member.id, second))
+                if a is None or b is None:
+                    continue
+                together = model.new_bool_var(f'staffing_shared_{index}_{member.id}_{first}_{second}')
+                model.add(together <= a)
+                model.add(together <= b)
+                model.add(together >= a + b - 1)
+                shared.append(together)
+    return ((sum(idle), len(idle)), (sum(shared), len(shared)),
+            (sum(concentrated), concentration_bound))
 
 
 def _priority_costs(model, scenario, variables, previous_roles, priority_counts, *, role_ids=None):
@@ -398,8 +438,20 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
     priority_costs = (*half_rest_costs, *rest_costs, *scarce_costs, *priority_costs)
     # The owner-configured first choice wins before the second, rather than
     # adding ranks and trading one first choice for several lower choices.
-    if flow_ranks:
-        priority_costs = (*((len(paths) - sum(paths), len(paths)) for _, paths in sorted(flow_ranks.items())), *priority_costs)
+    flow_costs = tuple((len(paths) - sum(paths), len(paths)) for _, paths in sorted(flow_ranks.items()))
+    participation_cost, sharing_cost, concentration_cost = _staffing_preference_costs(model, scenario, variables)
+    if (scenario.work_rules or {}).get('staffingBalanceEnabled', False):
+        # Preserve an ordinary configured continuation before adding another
+        # worker. Selected separation and excess concentration still win.
+        normal_costs = flow_costs if scenario.flow_preferences is not None else (
+            ((len(preferred_handoffs) - sum(preferred_handoffs), len(preferred_handoffs)),)
+            if preferred_handoffs else ())
+        priority_costs = (sharing_cost, concentration_cost, *normal_costs,
+                          participation_cost, *priority_costs)
+    else:
+        # Keep the existing selected-post preference when general balance is off.
+        priority_costs = (participation_cost, sharing_cost, concentration_cost,
+                          *flow_costs, *priority_costs)
     from .domain import baggage_targets
     baggage_paths = []
     for source in scenario.tasks if scenario.flow_preferences is None else ():

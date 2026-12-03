@@ -123,7 +123,7 @@ test('规则保存与重点次数：真实页面、累计修正、切月隔离�
   assert.equal(await evaluate('[...document.querySelectorAll(".view-root details")].every(d=>d.open)'),true);
   await clickVisible('#rules-collapse-all');
   assert.equal(await evaluate('document.querySelectorAll(".view-root details[open]").length'),0);
-  assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-work-editor=base] > .rule-category > summary > strong")].map(e=>e.textContent)'),['大件保障','禁止同人集合','禁止衔接','其他岗位关系']);
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-work-editor=base] > .rule-category > summary > strong")].map(e=>e.textContent)'),['大件保障','禁止同人集合','禁止衔接','优先分人','其他岗位关系']);
   await clickVisible('#handoff-preference-rules > summary');
   assert.match(await evaluate('document.querySelector("#add-flow-rule").textContent'),/新增接续兼职/);
   await clickVisible('#add-flow-rule');
@@ -197,7 +197,7 @@ test('规则保存与重点次数：真实页面、累计修正、切月隔离�
   await click('[data-view=rules]');
   assert.equal(commands.length,0,'放弃临时修改不能写入');
   assert.equal(await evaluate('document.querySelectorAll("#save-rules").length'),1);
-  assert.equal(await evaluate('document.querySelectorAll(".rule-group").length'),15);
+  assert.equal(await evaluate('document.querySelectorAll(".rule-group").length'),16);
   assert.equal(await evaluate('!!document.querySelector("#daily-role-limit-rules")'),true);
   await evaluate('(()=>{const el=document.querySelector("#rules-search");el.value="稀缺";el.dispatchEvent(new Event("input",{bubbles:true}));})()');
   assert.equal(await evaluate('document.querySelector("#base-rule-settings").hidden'),false);

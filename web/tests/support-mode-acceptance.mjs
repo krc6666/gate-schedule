@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {positionCopyAcceptance} from './position-copy-acceptance.mjs';
 const repo=fileURLToPath(new URL('../../',import.meta.url));
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn,label){const end=Date.now()+90000;while(Date.now()<end){if(await fn())return;await delay(80)}throw Error('等待超时：'+label)}
@@ -21,11 +22,13 @@ export async function supportModeAcceptance({command,state,evaluate,reload,call}
     await call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
     await call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
   };
-  const saved=async action=>{const revision=(await state('A')).revision;await action();await until(async()=>((await state('A')).revision>revision),'设置保存');await until(()=>evaluate('!document.querySelector("#support-mode")?.disabled'),'控件恢复');};
+  const saved=async action=>{const revision=(await state('A')).revision;await action();await until(async()=>((await state('A')).revision>revision),'设置保存');await until(()=>evaluate('!document.querySelector("#schedule-support-mode")?.disabled'),'控件恢复');};
   const solvePage=async supportMode=>{
-    await click('[data-view=schedule]');await click('#solve-draft');
+    await click('[data-view=schedule]');
+    if(supportMode!==undefined&&await evaluate('document.querySelector("#schedule-support-mode").checked')!==supportMode)await saved(()=>mouseClick('#schedule-support-mode'));
+    await click('#solve-draft');
     await until(()=>evaluate(`!!document.querySelector('#confirm-prepare')`),'排班准备');
-    if(supportMode!==undefined&&await evaluate('document.querySelector("#prepare-support-mode").checked')!==supportMode)await mouseClick('#prepare-support-mode');
+    assert.equal(await evaluate('!!document.querySelector("#prepare-support-mode")'),false,'准备窗口不重复显示模式');
     await click('#confirm-prepare');
     await until(()=>evaluate(`!document.querySelector('#confirm-prepare')&&!document.querySelector('.schedule-progress[data-run-status="running"]')`),'页面实际求解');
     const next=await state('A');return next.plans[next.selectedPlanId];
@@ -34,7 +37,7 @@ export async function supportModeAcceptance({command,state,evaluate,reload,call}
   s=await command('A','archive-only',{},pid);const formal=structuredClone(s.plans[pid].adopted);
   await sync();await click('[data-view=config]');await mouseClick('#template-CX937 > summary');
   const selected='[data-template-support="CX937"][data-template-role="接机1"]';
-  assert.equal(await evaluate('document.querySelector("#support-mode").checked'),false);
+  assert.equal(await evaluate('!!document.querySelector("#support-mode")'),false);
   await saved(()=>mouseClick(selected));
   s=await state('A');assert.equal(s.supportMode,false);
   assert.equal(await evaluate('document.querySelector("[data-template-support=KE0166][data-template-role=接机1]").checked'),false,'改一个航班不改变其他航班');
@@ -42,15 +45,19 @@ export async function supportModeAcceptance({command,state,evaluate,reload,call}
   await saved(()=>mouseClick('#schedule-support-mode'));
   s=await state('A');assert.equal(s.supportMode,true);
   assert.equal(s.plans[pid].draft.length,5,'排班页切换保留当前安排');
-  await click('#solve-draft');assert.equal(await evaluate('document.querySelector("#prepare-support-mode").checked'),true);
-  const beforeCancel=await state('A');await mouseClick('#prepare-support-mode');
+  await click('#solve-draft');assert.equal(await evaluate('!!document.querySelector("#prepare-support-mode")'),false);
+  const beforeCancel=await state('A');
   await click('#prepare-keep-day-config');
-  assert.equal(await evaluate('document.querySelector("#prepare-support-mode").checked'),false,'重绘保留暂存选择');
+  assert.equal(await evaluate('!!document.querySelector("#prepare-support-mode")'),false,'重绘不增加模式入口');
   await click('#app-dialog [data-close-dialog]');
   assert.deepEqual(await state('A'),beforeCancel,'取消准备不保存模式或其他修改');
   p=await solvePage(false);assert.equal(p.draft.length,5);assert.equal((await state('A')).supportMode,false);
-  await click('[data-view=config]');assert.equal(await evaluate('document.querySelector("#support-mode").checked'),false);
-  await saved(()=>mouseClick('#support-mode'));
+  await click('[data-view=config]');assert.equal(await evaluate('!!document.querySelector("#support-mode")'),false);
+  await click('[data-view=schedule]');await saved(()=>mouseClick('#schedule-support-mode'));
+  assert.equal(await evaluate('document.querySelectorAll("[role=switch][aria-label=支援模式]").length'),1);
+  assert.equal(await evaluate('!!document.querySelector(".support-mode-setting")'),false);
+  assert.equal(await evaluate('getComputedStyle(document.querySelector("#schedule-support-mode")).appearance'),'none');
+  await click('[data-view=config]');
   for(const width of [1440,390]){
     await call('Emulation.setDeviceMetricsOverride',{width,height:1100,deviceScaleFactor:1,mobile:false});
     await evaluate(`(()=>{document.querySelector('#template-CX937').open=true;document.querySelector('#position-rules').scrollIntoView({block:'start'})})()`);
@@ -92,13 +99,14 @@ export async function supportModeAcceptance({command,state,evaluate,reload,call}
   assert.deepEqual(s.plans[pid].adopted,formal);
   await sync();await click('[data-view=config]');assert.equal(await evaluate(`document.querySelector('${selected}').checked`),true);
   await click('[data-view=schedule]');await saved(()=>mouseClick('#schedule-support-mode'));
-  await click('[data-view=config]');assert.equal(await evaluate('document.querySelector("#support-mode").checked'),false);
+  await click('[data-view=config]');assert.equal(await evaluate('!!document.querySelector("#support-mode")'),false);
   assert.equal(await evaluate(`document.querySelector('${selected}').checked`),true,'关闭保留岗位勾选');
   p=await solvePage();assert.equal(p.draft.length,5);
-  await click('#archive-next');assert.equal(await evaluate('document.querySelector("#prepare-support-mode").checked'),false);
-  await mouseClick('#prepare-support-mode');const beforeArchiveCancel=await state('A');
+  await saved(()=>mouseClick('#schedule-support-mode'));
+  await click('#archive-next');assert.equal(await evaluate('!!document.querySelector("#prepare-support-mode")'),false);
+  const beforeArchiveCancel=await state('A');
   await click('#app-dialog [data-close-dialog]');assert.deepEqual(await state('A'),beforeArchiveCancel);
-  await click('#archive-next');await mouseClick('#prepare-support-mode');await click('#confirm-prepare');
+  await click('#archive-next');await click('#confirm-prepare');
   await until(async()=>{const next=await state('A');return next.selectedPlanId!==newPid;},'归档并生成下一班');
   await until(()=>evaluate(`!document.querySelector('#confirm-prepare')&&!document.querySelector('.schedule-progress[data-run-status="running"]')`),'归档页面更新完成');
   s=await state('A');assert.equal(s.supportMode,true);
@@ -109,6 +117,7 @@ export async function supportModeAcceptance({command,state,evaluate,reload,call}
   assert.equal(s.plans[newPid].adopted.scenario.supportSettings.enabled,false,'原班按原常规模式归档');
   assert.equal(s.plans[newPid].adopted.assignments.length,5);
   await sync();await click('[data-view=schedule]');assert.equal(await evaluate('document.querySelector("#schedule-support-mode").checked'),true);
-  console.log('支援模式：排班页保存、准备窗口取消/重绘/确认、归档新旧模式隔离通过');
+  console.log('支援模式：唯一排班页滑动开关、准备窗口沿用/取消/确认、归档新旧模式隔离通过');
   console.log('支援模式：Excel空库导入、退出重登、实际规则保留、关闭恢复流动及旧正式不变通过');
+  await positionCopyAcceptance({command,state,evaluate,reload,call,blank});
 }

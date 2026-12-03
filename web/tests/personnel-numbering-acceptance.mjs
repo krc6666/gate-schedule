@@ -64,8 +64,8 @@ export async function personnelNumberingAcceptance({state,command,evaluate,reloa
   await drag(false);await mutate(()=>click(target+' [data-clear-position]'));await drag(true);
   for(const width of [1440,800,390]){
     await call('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:false});await refresh();await verify();
-    const layout=await evaluate("(()=>{const palette=document.querySelector('[data-schedule-palette]'),a=palette.getBoundingClientRect(),b=document.querySelector('.schedule-sheet').getBoundingClientRect();return {left:a.right<=b.left+1,above:a.bottom<=b.top+1,overflow:document.documentElement.scrollWidth>innerWidth+1,rows:[...palette.querySelectorAll('[data-palette-member]')].map(e=>{const r=e.getBoundingClientRect();return{x:r.left,y:r.top,display:getComputedStyle(e).display}})}})()");
-    assert.equal(layout.overflow,false);assert.equal(width>600?layout.left:layout.above,true,'宽屏左列，窄屏单列移到表前');
+    const layout=await evaluate("(()=>{const palette=document.querySelector('[data-schedule-palette]'),a=palette.getBoundingClientRect(),b=document.querySelector('.schedule-sheet').getBoundingClientRect();return {left:a.right<=b.left+1,below:a.top>=b.bottom-1,overflow:document.documentElement.scrollWidth>innerWidth+1,rows:[...palette.querySelectorAll('[data-palette-member]')].map(e=>{const r=e.getBoundingClientRect();return{x:r.left,y:r.top,display:getComputedStyle(e).display}})}})()");
+    assert.equal(layout.overflow,false);assert.equal(width>600?layout.left:layout.below,true,'宽屏人员在左，手机在表后');
     assert.ok(layout.rows.every((r,i,all)=>r.x===all[0].x&&(!i||r.y>all[i-1].y)),'人员一人一行竖排');
     assert.ok(layout.rows.every(r=>r.display==='grid'),'通用按钮样式不能覆盖编号和姓名的对齐');
     await evaluate("document.querySelector('.schedule-board-layout').scrollIntoView({block:'start'})");

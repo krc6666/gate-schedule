@@ -1,4 +1,5 @@
 import {html, time, type State, type Plan, type Schedule} from './workbench-model';
+import {staffingBalanceScopeLabel} from './staffing-preferences';
 
 /** Viewing selections live only here: never select/create/align a plan in storage. */
 export async function openReadonly(root:HTMLElement, group:'A'|'B'):Promise<void>{
@@ -31,6 +32,7 @@ export async function openReadonly(root:HTMLElement, group:'A'|'B'):Promise<void
     +'<h2>岗位关系</h2>'+table(['航班','前岗位','后岗位','关系'],(rules?.pairs??[]).map(r=>[r.flightNo,r.firstRole,r.secondRole,{separate:'分开',sequence:'接续',concurrent:'兼任'}[r.mode]]))
     +'<h2>禁止接续</h2>'+table(['来源航班','来源岗位','禁止后续','状态'],(rules?.forbiddenHandoffs??[]).map(r=>[r.flightNo,r.sourceRole,r.targets.map(t=>t.role).join('、'),r.enabled?'启用':'停用']))
     +'<h2>分离岗位</h2>'+table(['名称','航班','岗位','状态'],(rules?.separationGroups??[]).map(r=>[r.name,r.flightNo,r.roles.join('、'),r.enabled?'启用':'停用']))
+    +'<h2>优先分人（缺人允许兼任）</h2><p>通用人员分担：'+(rules?.staffingBalanceEnabled?'已启用 · '+html(staffingBalanceScopeLabel(rules))+'；未选航班沿原流动接续':'未启用，仅执行已设置的岗位偏好')+'</p>'+table(['航班','优先岗位','搭配岗位 / 安排方式','状态'],(rules?.staffingPreferences??[]).map(r=>[r.flightNo,r.firstRole,r.secondRole||'单岗位优先独立安排',r.enabled?'启用':'停用']))
     +'<h2>大件接续</h2>'+table(['航班','轮次','后续岗位','状态'],(rules?.baggage??[]).map(r=>[r.flightNo,r.position,r.targetRoles.join(' → '),r.enabled?'启用':'停用']))
     +'<h2>重点轮换</h2>'+table(['航班','岗位'],(state.balanceSettings.priorityFlightRoles??[]).map(r=>[r.flightNo,r.roleName]))
     +'<h2>覆盖优先级</h2>'+table(['岗位','优先级'],(state.balanceSettings.coveragePriorities??[]).map(r=>[r.roleName,{protect:'优先保岗',normal:'普通', 'leave-empty':'优先留空'}[r.priority]]))

@@ -1,15 +1,12 @@
 import {flowRoles, flowRoleOptions as options, flowRoleNotice, flowFlightScopes, html, type HandoffPreference, type State } from "./workbench-model";
 import {ruleScopeSections,ruleCardId,revealRule} from './rule-scope-view';
 import {handoffRoutes,handoffContinuation,type HandoffRoute} from './handoff-layout';
+import {sourceFlightScope} from './flight-scope-input';
 
 const cardId=(row:HandoffPreference)=>ruleCardId('flow-card',row.flightNo,row.arrivalRole,...(row.id?[row.id]:[]));
 
 const flightScopeOptions = flowFlightScopes;
 const targetRank=(order:number)=>order===0?'首选':`备选${order}`;
-const sourceFlightScope=(input:string)=>{
-  const value=input.replace(/\s+/g,'').toUpperCase();
-  return /^(?:[A-Z][A-Z0-9]|[0-9][A-Z]|[A-Z]{3})$/.test(value)?`${value}*`:value;
-};
 
 export function handoffPreferences(state: State, draft = false): string {
   const roles = flowRoles(state);

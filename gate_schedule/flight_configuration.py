@@ -170,7 +170,10 @@ def edit_template(state, payload):
                        state.get('balanceSettings', {}).get('priorityAdjustments', []),
                        state.get('dutyRoster', {}).get('eveningPreferences', [])]
         collections.extend(state.get('workRules', {}).get(key, [])
-                           for key in ('pairs', 'baggage', 'separationGroups', 'forbiddenHandoffs'))
+                           for key in ('pairs', 'baggage', 'separationGroups', 'forbiddenHandoffs', 'staffingPreferences'))
+        rules=state.get('workRules',{})
+        if 'staffingBalanceFlights' in rules:
+            rules['staffingBalanceFlights']=list(dict.fromkeys(number if matches(n) else n for n in rules['staffingBalanceFlights']))
         for rows in collections:
             for row in rows:
                 if matches(row.get('flightNo')):

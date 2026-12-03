@@ -33,6 +33,19 @@ export async function roleColumnAcceptance({state,command,evaluate,reload,call,d
   const assignments=p=>[...p.draft].sort((a,b)=>a.taskId.localeCompare(b.taskId)||a.memberId.localeCompare(b.memberId));
   const original=assignments(p);
   const expectedRoles=[...p.day.roleNames];
+  const checkFirst=async(width)=>{
+    await evaluate('window.scrollTo(0,0)');
+    const layout=await evaluate(`(()=>{const board=document.querySelector('.schedule-sheet'),view=document.querySelector('.view-root');const r=board.getBoundingClientRect();return {first:view.firstElementChild?.className,top:r.top,bottom:r.bottom,height:innerHeight,buttons:document.querySelector('.schedule-toolbar').getBoundingClientRect().top,palette:document.querySelector('[data-schedule-palette]')?.getBoundingClientRect().top,notes:document.querySelector('#schedule-page-notices')?.open,head:!!document.querySelector('.content-head'),roles:[...board.querySelectorAll('tbody tr>th')].map(e=>e.textContent)}})()`);
+    assert.match(layout.first,/schedule-toolbar/,'班表上方仅保留紧凑常用操作');
+    const mainTop=await evaluate('document.querySelector(".app-main").getBoundingClientRect().top');
+    assert.ok(layout.top-mainTop<=(width>=1100?110:240),`标题/提示/操作不得挤占表前空间：${layout.top-mainTop}`);
+    assert.ok(layout.buttons<=layout.top,'少量操作在班表上方');
+    if(width<600)assert.ok(layout.palette>=layout.bottom,'窄屏先显示班表');
+    else assert.ok(Math.abs(layout.palette-layout.top)<40,'宽屏人员与班表并排');
+    assert.equal(layout.notes,false,'详细提示默认收起');assert.equal(layout.head,false,'没有重复页标题');
+    assert.deepEqual([...layout.roles].sort(),[...expectedRoles].sort());
+    if(width>=1440)assert.ok(layout.bottom<=layout.height,`常用岗位完整落在首屏：${layout.bottom}/${layout.height}`);
+  };
   const check=async(selector='.wb-matrix')=>{
     const grid=await evaluate(`(()=>{const t=document.querySelector(${JSON.stringify(selector)});return {headers:[...t.tHead.rows[0].cells].map(c=>c.textContent),rows:[...t.tBodies[0].rows].map(r=>({roles:[...r.querySelectorAll('th')].map(c=>c.textContent),count:r.cells.length})),width:t.getBoundingClientRect().width,bodyWidth:document.documentElement.scrollWidth,viewport:innerWidth}})()`);
     assert.equal(grid.headers.length,4,'三航班加一岗位列');assert.equal(grid.headers[0],'岗位');
@@ -46,6 +59,7 @@ export async function roleColumnAcceptance({state,command,evaluate,reload,call,d
     for(const width of [1440,390]){
       await call('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:false});
       const grid=await check();
+      await checkFirst(width);
       if(layout==='flights')assert.ok(grid.width<=Math.max(1200,grid.viewport),'三航班不再占三组岗位/人员宽度');
       if(width===390){
         assert.ok(await evaluate('document.querySelector(".schedule-sheet").scrollWidth>document.querySelector(".schedule-sheet").clientWidth'));
@@ -95,6 +109,13 @@ export async function roleColumnAcceptance({state,command,evaluate,reload,call,d
   const preview=await evaluate(`fetch('/api/groups/A/workspace/configuration/preview',{method:'POST',body:new Uint8Array(${JSON.stringify(bytes)})}).then(r=>r.json())`);
   await command('A','import-complete-configuration',preview.payload);await refresh();await reload();await click('[data-view=schedule]');
   await check();assert.equal((await state('A')).displayPreferences.layout,'flights');
+  for(const flightNo of ['AK151','TR121','AE218'])await command('A','create-flight-template',{flightNo,windowStart:'20:00',windowEnd:'21:00'});
+  await command('A','new-plan',{serviceDate:'2065-08-27',flightNos:[...flights.map(f=>f.flightNo),'AK151','TR121','AE218']});
+  await refresh();await call('Emulation.setDeviceMetricsOverride',{width:1920,height:1080,deviceScaleFactor:1,mobile:false});
+  await checkFirst(1920);
+  assert.equal(await evaluate('document.querySelector(".wb-matrix").tHead.rows[0].cells.length'),7,'六航班全部保留');
+  assert.ok(await evaluate('(()=>{const t=document.querySelector(".wb-matrix").getBoundingClientRect();return t.right<=innerWidth})()'),'桌面六航班整表无需横滚');
+  await writeFile(join(directory,'schedule-first-six-flights.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
   const repo=fileURLToPath(new URL('../../',import.meta.url));
   const shared=JSON.parse(execFileSync(process.env.GATE_TEST_PYTHON??join(repo,'.venv-local/Scripts/python.exe'),
     ['-X','utf8','-B','-c','import json;from tests.test_shared_baggage_scopes import flexible_configuration;print(json.dumps(flexible_configuration()))'],{cwd:repo,encoding:'utf8'}));

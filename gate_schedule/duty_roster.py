@@ -35,6 +35,21 @@ def month_dates(month, anchor):
             if ((start+timedelta(days=i))-origin).days % 2 == 0]
 
 
+def work_month_needs_alignment(state, service_date):
+    day = date.fromisoformat(service_date)
+    reference = date.fromisoformat(duty_month_anchor(state['dutyRoster'], service_date[:7]))
+    return bool((day-reference).days % 2)
+
+
+def align_work_month(state, service_date):
+    """An explicit current work date realigns this month, never moves manual rows."""
+    settings = state['dutyRoster']
+    if work_month_needs_alignment(state, service_date):
+        candidate = deepcopy(settings)
+        candidate.setdefault('monthAnchors', {})[service_date[:7]] = service_date
+        state['dutyRoster'] = validate_duty_roster(candidate, {p['id'] for p in state['people']})
+
+
 @lru_cache(maxsize=64)
 def _automatic(dates, duty_ids, standby_ids):
     """Small independent model: coverage first, balanced rounds next, stable ties last."""

@@ -10,7 +10,7 @@ export async function dutySummaryAcceptance({state,command,evaluate,reload,call,
   const date='2064-08-24',names=['轮值甲','轮值乙','轮值丙','轮值丁'];
   let s=await command('A','import-complete-configuration',{rotationEnabled:false,rotationMinutes:60,handoffPreferences:[],day:{serviceDate:date,title:'右侧轮值验收',flights:[{id:'f',flightNo:'F1',windowStart:'18:00',windowEnd:'18:30'}],roleNames:['接机1'],roster:names,remarks:[],remarksReviewed:true,extraOccupancies:[],attendanceMode:'duty',releasePolicy:'task',transitionMinutes:0,roleConfigs:[{roleName:'接机1',requiredCount:4,workMode:'arrival',concurrent:false}],memberConfigs:names.map(memberName=>({memberName,eligibleRoleNames:['接机1']})),memberAvailability:names.map(memberName=>({memberName,participating:true})),cells:[{id:'c',flightId:'f',flightNo:'F1',roleName:'接机1',rawValue:'',internalNames:[],externalLabels:[],semantics:'empty'}]}});
   const ids=names.map(n=>s.people.find(p=>p.name===n).id);
-  s=await command('A','save-duty-settings',{...s.dutyRoster,enabled:true,anchorDate:date,dutyMemberIds:ids,standbyMemberIds:ids});
+  s=await command('A','save-duty-settings',{...s.dutyRoster,enabled:true,anchorDate:'2064-08-23',dutyMemberIds:ids,standbyMemberIds:ids});
   await refresh();await click('[data-view=schedule]');
   assert.equal(await evaluate("!!document.querySelector('[data-duty-summary]')"),true,'班表右侧应有值班备勤摘要');
   const report=()=>evaluate(`fetch('/api/groups/A/duty-statistics?month=2064-08').then(r=>r.json())`);
@@ -24,6 +24,7 @@ export async function dutySummaryAcceptance({state,command,evaluate,reload,call,
     return r;
   };
   let row=await verify();
+  assert.ok((await report()).rows.every(r=>Number(r.date.slice(-2))%2===0),'旧单号基准打开双号当天后，本月必须可选双号');
   await click('[data-view=statistics]');
   await until(()=>evaluate(`!!document.querySelector('[data-duty-date="${date}"][data-duty-slot="duty-1"]')`),'月表');
   const other=row.standbyMemberIds[0];
@@ -35,7 +36,7 @@ export async function dutySummaryAcceptance({state,command,evaluate,reload,call,
     await call('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:false});
     await refresh();await click('[data-view=schedule]');await verify();
     const layout=await evaluate("(()=>{const a=document.querySelector('[data-duty-summary]').getBoundingClientRect(),t=document.querySelector('.schedule-sheet').getBoundingClientRect();return {right:a.left>=t.right-1,below:a.top>=t.bottom-1,overflow:document.documentElement.scrollWidth>innerWidth+1}})()");
-    assert.equal(layout.overflow,false);assert.equal(width===1440?layout.right:layout.below,true,'宽屏右侧、窄屏下方');
+    assert.equal(layout.overflow,false);assert.equal(width>=1100?layout.right:layout.below,true,'宽屏轮值在右，窄屏在表后');
     await evaluate("document.querySelector('.schedule-board-layout').scrollIntoView()");
     const shot=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(join(directory,`duty-summary-${width}.png`),Buffer.from(shot.data,'base64'));
   }
@@ -51,11 +52,16 @@ export async function dutySummaryAcceptance({state,command,evaluate,reload,call,
   assert.match(await evaluate("document.querySelector('[data-duty-summary]').textContent"),/已停用/);
   assert.equal(await evaluate("document.querySelector('[data-summary-duty]').textContent"),'未配置、未配置');
   await command('A','save-duty-settings',{...s.dutyRoster,enabled:true});await refresh();await click('[data-view=schedule]');await verify();
-  // A missing date is reported by the domain. The browser must not infer names.
+  // Opening the actual work date aligns only that month, including legacy odd anchors.
+  const nextMonthBefore=await evaluate("fetch('/api/groups/A/duty-statistics?month=2064-09').then(r=>r.json())");
   const chooseDate=value=>evaluate(`(async()=>{const e=document.querySelector('#service-date');e.value=${JSON.stringify(value)};await e.onchange({target:e})})()`);
   await chooseDate('2064-08-25');
   await until(()=>evaluate("document.querySelector('[data-duty-summary]')?.dataset.loaded==='true'"),'非工作班');
-  assert.match(await evaluate("document.querySelector('[data-duty-summary]').textContent"),/本日不是轮值工作班/);
+  assert.equal(await evaluate("!!document.querySelector('[data-summary-duty]')"),true);
+  const oddReport=await report();
+  assert.ok(oddReport.rows.some(r=>r.date==='2064-08-25'));
+  assert.ok(oddReport.rows.every(r=>Number(r.date.slice(-2))%2===1));
+  assert.deepEqual((await evaluate("fetch('/api/groups/A/duty-statistics?month=2064-09').then(r=>r.json())")).rows,nextMonthBefore.rows,'本月对齐不能改变下个月');
   await chooseDate('2064-09-01');
   await until(()=>evaluate("document.querySelector('[data-duty-summary]')?.dataset.loaded==='true'"),'跨月读取');
   const september=await evaluate("fetch('/api/groups/A/duty-statistics?month=2064-09').then(r=>r.json())");

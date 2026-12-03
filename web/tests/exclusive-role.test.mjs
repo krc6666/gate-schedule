@@ -19,6 +19,11 @@ test('专人专岗与工作环节控件按航班岗位显示，不再绑定同�
   assert.match(markup,/data-template-mode="CX937"/);
   assert.match(markup,/data-template-mode="KE0166"/);
   assert.doesNotMatch(markup,/data-role-exclusive|data-role-mode|通用岗位配置/);
+  assert.match(markup,/class="position-copy-controls"/);
+  assert.match(markup,/aria-label="复制来源航班"/);
+  assert.match(markup,/aria-label="复制目标航班"/);
+  assert.ok(markup.indexOf('position-copy-controls')<markup.indexOf('position-rule-group'));
+  assert.doesNotMatch(markup,/data-copy-template=/);
 });
 
 test('一个航班修改专岗或工作环节只保存该航班副本，其他航班和值源保持',()=>{
@@ -29,7 +34,7 @@ test('一个航班修改专岗或工作环节只保存该航班副本，其他�
     const state=fixture(),before=structuredClone(state),saved=[];
     const control={dataset,checked:value,value};
     const root={querySelector:()=>null,querySelectorAll:s=>s===selector?[control]:[]};
-    bindTemplateConfig(root,state,async(action,payload)=>{saved.push({action,payload});return true;},()=>{});
+    bindTemplateConfig(root,state,async(action,payload)=>{saved.push({action,payload});return true;});
     control.onchange();
     assert.equal(saved[0].action,'save-flight-template');
     assert.equal(saved[0].payload.flightNo,'CX937');
@@ -40,24 +45,22 @@ test('一个航班修改专岗或工作环节只保存该航班副本，其他�
   }
 });
 
-test('支援模式和逐航班支援岗开关分别保存，开关不改动其他岗位性质',()=>{
+test('配置页只维护逐航班支援岗性质，不重复显示支援模式开关',()=>{
   const state=fixture(),before=structuredClone(state),saved=[];
   state.flightLibrary[0].roles[0].supportRole=true;
   const markup=templatePositions(state);
-  assert.match(markup,/同一航班内按现有规则接机后再登机/);
-  assert.doesNotMatch(markup,/只能承担一个任务/);
-  assert.match(markup,/<input id="support-mode" type="checkbox"\s*\/>/);
+  assert.doesNotMatch(markup,/id="support-mode"|support-mode-setting/);
   assert.match(markup,/data-template-support="CX937"[^>]*checked/);
   assert.doesNotMatch(markup,/data-template-support="KE0166"[^>]*checked/);
-  const mode={checked:true},role={dataset:{templateSupport:'CX937',templateRole:'登机主验'},checked:false};
-  const root={querySelector:s=>s==='#support-mode'?mode:null,querySelectorAll:s=>s==='[data-template-support]'?[role]:[]};
+  const role={dataset:{templateSupport:'CX937',templateRole:'登机主验'},checked:false};
+  const root={querySelector:()=>null,querySelectorAll:s=>s==='[data-template-support]'?[role]:[]};
   const input=structuredClone(state);
-  bindTemplateConfig(root,state,async(action,payload)=>{saved.push({action,payload});return true;},()=>{});
-  mode.onchange();role.onchange();
-  assert.deepEqual(saved[0],{action:'set-support-mode',payload:{enabled:true}});
-  assert.equal(saved[1].action,'save-flight-template');
-  assert.equal(saved[1].payload.roles[0].supportRole,false);
-  assert.equal(saved[1].payload.roles[0].exclusiveSameFlight,true);
+  bindTemplateConfig(root,state,async(action,payload)=>{saved.push({action,payload});return true;});
+  role.onchange();
+  assert.equal(saved.length,1);
+  assert.equal(saved[0].action,'save-flight-template');
+  assert.equal(saved[0].payload.roles[0].supportRole,false);
+  assert.equal(saved[0].payload.roles[0].exclusiveSameFlight,true);
   assert.deepEqual(state,input);
   assert.deepEqual(state.flightLibrary[1],before.flightLibrary[1]);
 });

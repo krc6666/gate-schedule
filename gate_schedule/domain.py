@@ -144,7 +144,7 @@ def validate_weekly_flights(value):
                 raise ValueError("常用航班保障时间无效，次日请明确填写")
     return value
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 import re
 
@@ -249,7 +249,8 @@ def relaxed_shift_facts(scenario, assignments, settings, duty_member_ids=()):
         result.append({'memberId': member.id, 'memberName': member.name,
             'lastFlightNo': ' / '.join(last_numbers), 'lastEndTime': format_minutes(last.end),
             'lastFlightNos': last_numbers,
-            'morningFree': not any(t.start < 720 and t.end > 0 for t in work),
+            'morningFree': not (any(t.start < 720 and t.end > 0 for t in work)
+                or any(flights[i].window_start < 720 and flights[i].window_end > 0 for i in worked_flights)),
             'afternoonOff': afternoon_off,
             'afternoonFree': not afternoon_off and not any(t.id in blockers['afternoonRest'] for t in work)
                 and any(t.start >= parse_minutes(settings['afternoonRestEndTime']) for t in work),
@@ -1464,8 +1465,8 @@ def validate_display_preferences(value):
             or type(value["zoom"]) is not int or not 70 <= value["zoom"] <= 140):
         raise ValueError("表格设置需为按航班/原保障表，大小为70至140")
     cell_size = value.get("cellSize", 100)
-    if type(cell_size) is not int or not 80 <= cell_size <= 130:
-        raise ValueError("格内字体大小须为80至130")
+    if type(cell_size) is not int or not 80 <= cell_size <= 400:
+        raise ValueError("格内字体大小须为80至400")
     return {"layout": value["layout"], "zoom": value["zoom"], "cellSize": cell_size}
 
 
@@ -1669,11 +1670,34 @@ def validate_baggage_window(value):
 
 
 def validate_work_rules(value, role_names=None):
-    if not isinstance(value, dict) or not {'pairs', 'baggage'} <= set(value) or set(value) - {'pairs','baggage','separationGroups','forbiddenHandoffs','baggageWindow','baggageEnabled'} or any(not isinstance(value[k], list) for k in value if k not in {'baggageWindow','baggageEnabled'}):
+    if not isinstance(value, dict) or not {'pairs', 'baggage'} <= set(value) or set(value) - {'pairs','baggage','separationGroups','forbiddenHandoffs','staffingPreferences','staffingBalanceEnabled','staffingBalanceFlights','baggageWindow','baggageEnabled'} or any(not isinstance(value[k], list) for k in value if k not in {'baggageWindow','baggageEnabled','staffingBalanceEnabled'}):
         raise ValueError('岗位搭配设置须包含岗位关系和大件轮次去向')
+    if 'staffingBalanceEnabled' in value and type(value['staffingBalanceEnabled']) is not bool:
+        raise ValueError('通用人员分担开关必须是布尔值')
+    if 'staffingBalanceFlights' in value:
+        flights=value['staffingBalanceFlights']
+        if flights!=['*'] and (any(not isinstance(f,str) or not re.fullmatch(r'[A-Z0-9]+',f) for f in flights) or len(flights)!=len(set(flights))):
+            raise ValueError('人员分担航班须为不重复的具体航班号列表')
     if 'baggageEnabled' in value and type(value['baggageEnabled']) is not bool:
         raise ValueError('大件行李拦截启用开关必须是布尔值')
     validate_baggage_window(value.get('baggageWindow'))
+    seen_staffing = set()
+    for row in value.get('staffingPreferences', []):
+        if not isinstance(row, dict) or set(row) != {'flightNo','firstRole','secondRole','enabled'}:
+            raise ValueError('优先分人字段不完整或未知')
+        if (any(not isinstance(row[k], str) or not row[k].strip() or row[k] != row[k].strip()
+                for k in ('flightNo','firstRole')) or not isinstance(row['secondRole'],str)
+                or row['secondRole'] != row['secondRole'].strip() or type(row['enabled']) is not bool
+                or row['firstRole'] == row['secondRole']):
+            raise ValueError('优先分人须选择一个岗位或两个不同岗位、有效航班范围及布尔开关')
+        validate_flight_scope(row['flightNo'])
+        roles = tuple(r for r in (row['firstRole'], row['secondRole']) if r)
+        if role_names is not None and unknown_flow_rule_roles(roles, role_names):
+            raise ValueError('优先分人引用未知岗位')
+        key = (row['flightNo'].upper(), *sorted(roles))
+        if key in seen_staffing:
+            raise ValueError('同一航班范围、同一岗位组合的优先分人设置重复')
+        seen_staffing.add(key)
     seen_forbidden = set()
     for row in value.get('forbiddenHandoffs', []):
         if not isinstance(row,dict) or set(row) != {'flightNo','sourceRole','targets','enabled'}:
@@ -1753,6 +1777,82 @@ def validate_work_rules(value, role_names=None):
             raise ValueError('大件同航班同轮次去向重复')
         seen.add(key)
     return value
+
+
+def staffing_concentration_costs(task_count):
+    """Two real duties allow a normal continuation; further concentration grows.
+
+    This is a soft workload comparison, not a handoff count or a hard limit.
+    The caller counts each real task once in one staffing window.
+    """
+    return tuple(max(0, n-2) * max(0, n-1) // 2 for n in range(task_count+1))
+
+
+def staffing_balance_scopes(scenario):
+    """Only selected real duties form participation/concentration windows.
+
+    Missing selection retains legacy all-flight behavior; explicit [] selects
+    none. A shared real duty belongs once if it covers any selected flight.
+    Unselected duties cannot join or bridge these staffing windows.
+    """
+    rules=scenario.work_rules or {}
+    if not rules.get('staffingBalanceEnabled',False):
+        return ()
+    selected=rules.get('staffingBalanceFlights')
+    identities={f.id for f in scenario.flights if selected is None or selected==['*'] or f.flight_no in selected}
+    tasks=tuple(t for t in scenario.tasks if t.required_count>0 and identities.intersection(task_flight_ids(t)))
+    return tuple(tuple((*ordinary,*leave_empty)) for ordinary,leave_empty in
+                 coverage_shortage_windows(replace(scenario,tasks=tasks)))
+
+
+def staffing_preference_scopes(scenario, *, include_general=True):
+    """Opt-in general participation or selected duties in local staffing windows.
+
+    This describes a soft preference, never permission to share a person.
+    Resolve each single role or unordered pair before checking its switch.
+    Shared duties retain every real covered flight, not just the display column.
+    """
+    rows = (scenario.work_rules or {}).get('staffingPreferences', [])
+    general_scopes = staffing_balance_scopes(scenario) if include_general else ()
+    if not rows:
+        return tuple((tasks,()) for tasks in general_scopes)
+    by_roles = {}
+    for row in rows:
+        by_roles.setdefault(tuple(sorted(r for r in (row['firstRole'], row['secondRole']) if r)), []).append(row)
+    pairs, single_tasks = set(), set()
+    for flight in scenario.flights:
+        tasks = [t for t in scenario.tasks if t.required_count > 0
+                 and flight.id in task_flight_ids(t) and task_automatic_enabled(scenario, t)]
+        for roles, choices in by_roles.items():
+            row = applicable_flight_rule(choices, flight.flight_no)
+            if not row or not row['enabled']:
+                continue
+            for first in tasks:
+                if roles[0] not in task_rule_roles(scenario, first):
+                    continue
+                if len(roles) == 1:
+                    single_tasks.add(first.id)
+                    continue
+                for second in tasks:
+                    if first.id != second.id and roles[1] in task_rule_roles(scenario, second):
+                        pairs.add(tuple(sorted((first.id, second.id))))
+    result = []
+    flight_work = replace(scenario, tasks=tuple(t for t in scenario.tasks if t.required_count > 0 and task_flight_ids(t)))
+    for ordinary, leave_empty in coverage_shortage_windows(flight_work):
+        tasks = tuple(t for t in (*ordinary, *leave_empty) if task_flight_ids(t) and t.required_count > 0)
+        identities = {t.id for t in tasks}
+        matched = {pair for pair in pairs if set(pair) <= identities}
+        selected = single_tasks & identities
+        # Single-post preferences compare against every flight duty in this
+        # window, including another flight, without reaching into a later day.
+        matched.update(tuple(sorted((first, second))) for first in selected
+                       for second in identities if first != second)
+        if matched or selected:
+            result.append((tasks, tuple(sorted(matched))))
+    for tasks in general_scopes:
+        if not any({t.id for t in tasks}=={t.id for t in existing} for existing,_ in result):
+            result.append((tasks,()))
+    return tuple(result)
 
 
 def forbidden_handoff_conflict(scenario, first, second):
@@ -1918,6 +2018,7 @@ def flow_rule_roles(role_names, preferences=(), rule_sets=(), scenarios=(), *, r
     for rules in rule_sets:
         for row in (rules or {}).get('separationGroups',[]):extra.update(row['roles'])
         for row in (rules or {}).get('forbiddenHandoffs',[]):extra.update((row['sourceRole'],*(t['role'] for t in row['targets'])))
+        for row in (rules or {}).get('staffingPreferences',[]):extra.update((row['firstRole'],row['secondRole']))
     for scenario in scenarios:
         if scenario:
             for task in scenario.tasks:

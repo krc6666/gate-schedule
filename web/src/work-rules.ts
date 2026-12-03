@@ -1,6 +1,7 @@
 import {baggageWindowHtml,bindBaggageWindow} from './baggage-window';
 import {html,flowRoles,flowRoleOptions as options,flowRoleNotice, type WorkRules, type SeparationGroup, type State, type Day, type Plan} from './workbench-model';
 import {forbiddenHandoffsHtml,bindForbiddenHandoffs} from './forbidden-handoffs';
+import {staffingPreferencesHtml,bindStaffingPreferences,staffingBalanceScopeLabel} from './staffing-preferences';
 import {ruleScopeSections,ruleCardId,revealRule,ruleCategory} from './rule-scope-view';
 const empty = (): WorkRules => ({pairs: [], baggage: []});
 function legacyEditor(state: State, rules: WorkRules): string {
@@ -36,12 +37,13 @@ function editor(state: State, rules: WorkRules, kind: string, plan:Plan|null): s
     ${category('baggage-rules','大件保障',rules.baggageEnabled===false?'已关闭 · 可手动填人并计轮次':rules.baggageWindow?(rules.baggageWindow.handoffMode==='flexible'?'共享大件池 · 按接续灵活交接':'按保障时段固定轮换'):'沿用基础轮换设置',baggageWindowHtml(state,rules,(kind==='day'||!plan?.day.workRulesOverride)?plan?.baggageRulePreview:undefined))}
     ${category('separation-rules','禁止同人集合',`${groups.length} 项 · ${groups.filter(g=>g.enabled).length} 项启用`,separation)}
     ${category('forbidden-rules','禁止衔接',`${rules.forbiddenHandoffs?.length??0} 项 · ${rules.forbiddenHandoffs?.filter(r=>r.enabled).length??0} 项启用`,forbiddenHandoffsHtml(state,rules,kind))}
+    ${category('staffing-rules','优先分人',`${rules.staffingBalanceEnabled?'通用分担已启用 · '+staffingBalanceScopeLabel(rules):'通用分担未启用'} · ${rules.staffingPreferences?.length??0} 项岗位偏好 · ${rules.staffingPreferences?.filter(r=>r.enabled).length??0} 项启用 · 缺人允许兼任`,staffingPreferencesHtml(state,rules,kind))}
     ${category('work-relation-rules','其他岗位关系',`${rules.pairs.length} 项旧关系 · 高级维护`,`${kind==='base'?'<button id="load-confirmed-work-rules" type="button" class="btn btn-sm btn-outline-secondary">载入已确认规则</button>':''}${legacyEditor(state,rules)}`)}
     </div>`;
 }
 export function workRulesHtml(state: State, day: Day | null, plan: Plan | null): string {
   const current = state.workRules ?? empty();
-  return `${day?.workRulesOverride?'<p class="inactive-rule-note" role="status">当天独立规则已开启：下方长期集合和禁止衔接不会用于当天排班，请编辑“当天临时例外”或关闭当天独立规则。</p>':''}${editor(state,current,'base',plan)}${day ? ruleCategory('day-work-relations','当天临时例外',day.workRulesOverride?'已开启，覆盖长期大件、集合与禁止规则':'未开启 · 沿用长期规则',`<label class="switch-label"><input id="day-work-override" type="checkbox" ${day.workRulesOverride?'checked':''} />仅当天使用独立大件、分人及禁止衔接规则</label>${day.workRulesOverride?editor(state,day.workRules??current,'day',plan):''}`):''}`;
+  return `${day?.workRulesOverride?'<p class="inactive-rule-note" role="status">当天独立规则已开启：下方长期集合、禁止衔接和优先分人不会用于当天排班，请编辑“当天临时例外”或关闭当天独立规则。</p>':''}${editor(state,current,'base',plan)}${day ? ruleCategory('day-work-relations','当天临时例外',day.workRulesOverride?'已开启，覆盖长期大件、集合、禁止和优先分人规则':'未开启 · 沿用长期规则',`<label class="switch-label"><input id="day-work-override" type="checkbox" ${day.workRulesOverride?'checked':''} />仅当天使用独立大件、分人、禁止衔接及优先分人规则</label>${day.workRulesOverride?editor(state,day.workRules??current,'day',plan):''}`):''}`;
 }
 export function bindWorkRules(root: HTMLElement, state: State, day: Day | null, onRules: (rules: WorkRules) => void, onDay: () => void, render: () => void, savedRules = state.workRules): void {
   let base = structuredClone(state.workRules ?? empty());
@@ -65,6 +67,9 @@ export function bindWorkRules(root: HTMLElement, state: State, day: Day | null, 
     const next=structuredClone(state.suggestedWorkRules??empty());
     if('baggageWindow' in base)next.baggageWindow=structuredClone(base.baggageWindow);
     if('baggageEnabled' in base)next.baggageEnabled=base.baggageEnabled;
+    if('staffingPreferences' in base)next.staffingPreferences=structuredClone(base.staffingPreferences);
+    if('staffingBalanceEnabled' in base)next.staffingBalanceEnabled=base.staffingBalanceEnabled;
+    if('staffingBalanceFlights' in base)next.staffingBalanceFlights=structuredClone(base.staffingBalanceFlights);
     onRules(next);render();
   });
   root.querySelector<HTMLInputElement>('#day-work-override')?.addEventListener('change', e => {
@@ -74,6 +79,7 @@ export function bindWorkRules(root: HTMLElement, state: State, day: Day | null, 
     const kind=container.dataset.workEditor!;
     bindBaggageWindow(container,state,(fn,repaint)=>modify(kind,fn,repaint));
     bindForbiddenHandoffs(container,{...state,workRules:kind==='day'?day?.workRules:base},(fn,repaint)=>modify(kind,fn,repaint),root);
+    bindStaffingPreferences(container,{...state,workRules:kind==='day'?day?.workRules:base},(fn,repaint)=>modify(kind,fn,repaint),root);
     const showGroup=(g:SeparationGroup,focus=false)=>revealRule(root,ruleCardId('separation-card',kind,g.id,g.flightNo),focus);
     const changeGroup=(index:number, fn:(g:SeparationGroup,r:WorkRules)=>void, repaint=false)=>{
       let edited:SeparationGroup;

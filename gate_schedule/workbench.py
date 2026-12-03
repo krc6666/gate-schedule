@@ -187,6 +187,10 @@ class Workbench:
     def snapshot(self):
         # Every store read already returns an owned, isolated document.
         state = self._load()
+        from .duty_roster import work_month_needs_alignment
+        current = state['plans'].get(state.get('selectedPlanId'))
+        state['dutyMonthNeedsAlignment'] = bool(current and not current.get('historyOnly')
+            and work_month_needs_alignment(state, current['day']['serviceDate']))
         if any(r.get('mode')=='chain' for r in state['handoffPreferences']):
             from .domain import simplify_handoff_preferences
             preview={'original':deepcopy(state['handoffPreferences'])}
@@ -235,7 +239,7 @@ class Workbench:
             state['relaxedShiftSummary'] = relaxed_shift_statistics(state, day[:7],
                 current=statistics_draft, service_date=day)['current']
             if not selected['draft'] and not selected.get('lastEdit'):
-                state['relaxedShiftSummary'] = {'date': day, 'earlyDepartures': [], 'afternoonRest': []}
+                state['relaxedShiftSummary'] = {'date': day, 'earlyDepartures': [], 'afternoonRest': [], 'morningFree': []}
             state['formalRelaxedShiftSummary'] = relaxed_shift_statistics(state, day[:7],
                 current=selected.get('adopted'), service_date=day)['current'] if selected.get('adopted') else None
         return state
@@ -361,6 +365,12 @@ class Workbench:
                 rules = deepcopy(payload['workRules'])
                 if 'baggageEnabled' in state.get('workRules', {}):
                     rules.setdefault('baggageEnabled', state['workRules']['baggageEnabled'])
+                if 'staffingPreferences' in state.get('workRules', {}):
+                    rules.setdefault('staffingPreferences', deepcopy(state['workRules']['staffingPreferences']))
+                if 'staffingBalanceEnabled' in state.get('workRules', {}):
+                    rules.setdefault('staffingBalanceEnabled', state['workRules']['staffingBalanceEnabled'])
+                if 'staffingBalanceFlights' in state.get('workRules', {}):
+                    rules.setdefault('staffingBalanceFlights', deepcopy(state['workRules']['staffingBalanceFlights']))
                 window = rules.get('baggageWindow')
                 if isinstance(window, dict):
                     window.setdefault('timeBasis', (state.get('workRules', {}).get('baggageWindow') or {}).get('timeBasis', 'flight-window'))
@@ -387,6 +397,12 @@ class Workbench:
             if incoming['overrides'] != state['dutyRoster']['overrides']:
                 raise WorkspaceError('人工安排请在轮值表逐日修改或恢复，原设置未改变')
             state['dutyRoster'] = incoming
+        elif action == 'align-duty-month':
+            current = state['plans'].get(state.get('selectedPlanId'))
+            if current is None or current.get('historyOnly'):
+                raise WorkspaceError('请先打开当前工作班')
+            from .duty_roster import align_work_month
+            align_work_month(state, current['day']['serviceDate'])
         elif action == "update-duty-roster":
             update_slot(state, payload)
         elif action == "reset-duty-roster":
@@ -608,6 +624,8 @@ class Workbench:
         elif action in ("new-plan", "import-plan"):
             service_date = payload["serviceDate"]
             date.fromisoformat(service_date)
+            from .duty_roster import align_work_month
+            align_work_month(state, service_date)
             existing = plan_for_date(state, service_date)
             if action == 'new-plan' and existing:
                 state['selectedPlanId'] = existing['id']
@@ -659,6 +677,8 @@ class Workbench:
         elif action == "select-plan":
             if plan is None:
                 raise WorkspaceError("计划不存在")
+            from .duty_roster import align_work_month
+            align_work_month(state, plan['day']['serviceDate'])
             state["selectedPlanId"] = plan_id
         elif plan is None:
             raise WorkspaceError("请先创建或打开当天计划")
@@ -834,6 +854,9 @@ class Workbench:
 
 
     def _solve(self, plan, state=None, control=None):
+        if state is not None:
+            from .duty_roster import align_work_month
+            align_work_month(state, plan['day']['serviceDate'])
         plan['regularFlightRequired'] = True
         plan['selectedFlightsRequired'] = True
         plan['flexibleTaskRelease'] = True

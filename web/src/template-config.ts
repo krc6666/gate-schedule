@@ -1,13 +1,13 @@
 import { html, type State, type FlightTemplate } from "./workbench-model";
-import { supportModeSetting } from './support-mode';
 import type { RoleTimingDraft } from './role-timing-draft';
 import {flightTimingExceptions, bindFlightTimingExceptions} from './flight-timing-exceptions';
 
 export function templatePositions(state: State): string {
-  const mode = supportModeSetting(state.supportMode ?? false, 'support-mode');
-  return mode + state.flightLibrary.map(f => {
+  const options = state.flightLibrary.map(f => `<option value="${html(f.flightNo)}">${html(f.flightNo)}</option>`).join('');
+  const copy = `<div class="position-copy-controls"><span class="position-copy-label">复制岗位配置：</span><select id="copy-source-flight" aria-label="复制来源航班" ${state.flightLibrary.length ? '' : 'disabled'}><option value="">选择来源航班</option>${options}</select><span>→ 覆盖</span><select id="copy-target-flight" aria-label="复制目标航班" ${state.flightLibrary.length < 2 ? 'disabled' : ''}><option value="">选择目标航班</option>${options}</select><button id="copy-flight-roles" class="btn btn-sm btn-outline-primary" disabled>复制岗位配置</button><span id="copy-positions-status" role="status" aria-live="polite"></span></div>`;
+  return copy + state.flightLibrary.map(f => {
     const names = f.roleNames ?? state.configuration.roleConfigs.map(r => r.roleName);
-    return `<details class="position-rule-group" id="template-${html(f.flightNo)}"><summary><strong>${html(f.flightNo)}</strong><span>${html(f.windowStart)}—${html(f.windowEnd)} · ${names.length} 个岗位</span><span class="chevron">⌄</span></summary><div class="template-actions"><select data-add-template-source="${html(f.flightNo)}" aria-label="${html(f.flightNo)} 新增岗位分类"><option value="">选择岗位分类（可选）</option>${state.configuration.roleConfigs.map(r=>`<option value="${html(r.roleName)}">${html(r.roleName)}</option>`).join("")}</select><input data-add-template-name="${html(f.flightNo)}" list="template-role-catalog" placeholder="输入岗位名称；不填则自动命名" aria-label="${html(f.flightNo)} 新增岗位名称" /><button data-add-template-role="${html(f.flightNo)}" class="btn btn-sm btn-outline-primary">＋ 增加岗位</button><button data-copy-template="${html(f.flightNo)}" class="btn btn-sm btn-outline-secondary">复制岗位到其他航班</button></div><p class="section-note group-note">选择分类或输入名称即可增加一行；同名自动编号。分类沿用人数、性质和资质，新增后可调整。</p><p class="section-note group-note" data-template-add-feedback="${html(f.flightNo)}" role="status" aria-live="polite"></p><div class="table-responsive"><table class="data-table position-rule-table"><thead><tr><th>岗位</th><th>人数</th><th>性质 / 工作环节</th><th>资质人员</th><th>操作</th></tr></thead><tbody>${names.map(name => state.configuration.roleConfigs.find(r => r.roleName === name)!).map(role => {
+    return `<details class="position-rule-group" id="template-${html(f.flightNo)}"><summary><strong>${html(f.flightNo)}</strong><span>${html(f.windowStart)}—${html(f.windowEnd)} · ${names.length} 个岗位</span><span class="chevron">⌄</span></summary><div class="template-actions"><select data-add-template-source="${html(f.flightNo)}" aria-label="${html(f.flightNo)} 新增岗位分类"><option value="">选择岗位分类（可选）</option>${state.configuration.roleConfigs.map(r=>`<option value="${html(r.roleName)}">${html(r.roleName)}</option>`).join("")}</select><input data-add-template-name="${html(f.flightNo)}" list="template-role-catalog" placeholder="输入岗位名称；不填则自动命名" aria-label="${html(f.flightNo)} 新增岗位名称" /><button data-add-template-role="${html(f.flightNo)}" class="btn btn-sm btn-outline-primary">＋ 增加岗位</button></div><p class="section-note group-note">选择分类或输入名称即可增加一行；同名自动编号。分类沿用人数、性质和资质，新增后可调整。</p><p class="section-note group-note" data-template-add-feedback="${html(f.flightNo)}" role="status" aria-live="polite"></p><div class="table-responsive"><table class="data-table position-rule-table"><thead><tr><th>岗位</th><th>人数</th><th>性质 / 工作环节</th><th>资质人员</th><th>操作</th></tr></thead><tbody>${names.map(name => state.configuration.roleConfigs.find(r => r.roleName === name)!).map(role => {
       const override = f.roles?.find(r => r.roleName === role.roleName);
       const people = state.people.filter(p => p.eligibleRoleNames.includes(role.roleName));
       const dedicated = `<label><input type="checkbox" data-template-exclusive="${html(f.flightNo)}" data-template-role="${html(role.roleName)}" ${override?.exclusiveSameFlight ? "checked" : ""} aria-label="${html(f.flightNo)} ${html(role.roleName)} 专人专岗" />专人专岗</label>`;
@@ -35,10 +35,35 @@ export function roleTimingRules(state: State, draft: RoleTimingDraft = new Map()
   return `<details id="role-relative-timing-settings" class="workspace-section"><summary><strong>岗位工作起止时间</strong><small>${configured} 个岗位已设置 · 未设置按完整航班保障时间</small></summary><p class="section-note">按航班模板的“保障开始”（本规则按到达时间处理）填岗位开始与结束偏移分钟；偏移可为负数。开始默认0；结束留空表示使用完整航班保障时间，可以直接保存。填写结束时须晚于开始，单段不超过24小时。只有上一岗结束并满足走动预留后才能接下一航班。接续首选和备选顺序仍生效，但时间冲突不会为了保顺位而放行。设置后载入当天基础配置并重新排班生效。大件岗仍使用“大件保障”的专用时段与轮换规则。</p><div class="table-responsive"><table class="data-table role-timing-table"><thead><tr><th>岗位</th><th>开始偏移（分钟）</th><th>结束偏移（分钟）</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>${flightTimingExceptions(state,draft)}<div class="button-row"><button id="save-role-timings" class="btn btn-primary">保存岗位时间</button><span id="role-timings-status" class="text-muted" role="status">${draft.size ? "有未保存的岗位时间" : "岗位时间已保存"}</span></div><p class="section-note">可连续修改多个岗位，最后点击“保存岗位时间”统一保存。开始默认0，结束留空按完整航班时间保存；清除也在统一保存后生效。非法时段全部不保存并保留输入。</p></details>`;
 }
 
-export function bindTemplateConfig(root: HTMLElement, state: State, save: (action: string, payload: unknown) => Promise<boolean>, openCopy: (number: string) => void, timing?: {draft: RoleTimingDraft; changed: () => void; save: () => Promise<boolean>}): void {
+export function bindTemplateConfig(root: HTMLElement, state: State, save: (action: string, payload: unknown) => Promise<boolean>, timing?: {draft: RoleTimingDraft; changed: () => void; save: () => Promise<boolean>}): void {
   bindFlightTimingExceptions(root,state,timing);
-  const mode=root.querySelector<HTMLInputElement>('#support-mode');
-  if(mode)mode.onchange=()=>{void save('set-support-mode',{enabled:mode.checked});};
+  const source = root.querySelector<HTMLSelectElement>('#copy-source-flight');
+  const target = root.querySelector<HTMLSelectElement>('#copy-target-flight');
+  const copy = root.querySelector<HTMLButtonElement>('#copy-flight-roles');
+  if (source && target && copy) {
+    if (state.flightLibrary.length) source.value = state.flightLibrary[0].flightNo;
+    const updateCopy = () => { copy.disabled = !source.value || !target.value || source.value === target.value; };
+    source.onchange = target.onchange = updateCopy;
+    copy.onclick = async () => {
+      if (!source.value || !target.value || source.value === target.value) return;
+      const sourceNo = source.value, targetNo = target.value;
+      const flight = state.flightLibrary.find(f => f.flightNo === targetNo);
+      if (!flight) return;
+      const names = flight.roleNames ?? state.configuration.roleConfigs.map(r => r.roleName);
+      if (names.length && !confirm(`将 ${sourceNo} 的岗位配置复制到 ${targetNo}，覆盖 ${targetNo} 现有岗位配置？`)) return;
+      const success = await save('copy-flight-roles', { sourceNo, targetNos: [targetNo] });
+      // Saving redraws the workbench; preserve the choices for retry or the next copy.
+      const currentSource = root.querySelector<HTMLSelectElement>('#copy-source-flight');
+      const currentTarget = root.querySelector<HTMLSelectElement>('#copy-target-flight');
+      if (currentSource && currentTarget) {
+        currentSource.value = sourceNo; currentTarget.value = targetNo;
+        currentTarget.dispatchEvent(new Event('change'));
+      }
+      const feedback = root.querySelector<HTMLElement>('#copy-positions-status');
+      if (feedback) feedback.textContent = success ? `已将 ${sourceNo} 的岗位配置复制到 ${targetNo}` : '复制未保存，请重试。';
+    };
+    updateCopy();
+  }
   root.querySelectorAll<HTMLInputElement>('[data-template-support]').forEach(input=>input.onchange=()=>{
     const flight=structuredClone(state.flightLibrary.find(f=>f.flightNo===input.dataset.templateSupport)!);
     const role=flight.roles?.find(r=>r.roleName===input.dataset.templateRole);
@@ -129,7 +154,6 @@ export function bindTemplateConfig(root: HTMLElement, state: State, save: (actio
     flight.roleNames=(flight.roleNames ?? state.configuration.roleConfigs.map(r=>r.roleName)).filter(name=>name!==role);
     void save("save-flight-template", flight);
   });
-  root.querySelectorAll<HTMLButtonElement>("[data-copy-template]").forEach(button => button.onclick = () => openCopy(button.dataset.copyTemplate!));
 }
 
 export function templateForm(flight?: FlightTemplate): string {

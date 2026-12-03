@@ -21,6 +21,86 @@ from tests.test_balance_workflow import small_configuration
 
 
 class RelaxedShiftTests(unittest.TestCase):
+    def test_pre_noon_flight_boarding_after_noon_is_not_morning_free(self):
+        # KE0166 starts 11:35. A person on its 12:10 boarding duty has
+        # an assigned morning flight even though their own task starts later.
+        scene=Scenario('2026-12-04',
+            (Flight('ke','KE0166','2026-12-04',695,770),),
+            (Member('yu','合成人员甲',frozenset({'登机人证核对/队伍秩序维护'}),0),),
+            (Task('board','ke','登机人证核对/队伍秩序维护',730,770,1,'fixed'),))
+        facts=relaxed_shift_facts(scene,(Assignment('board','yu'),),default_relaxed_shift_settings())
+        self.assertFalse(facts[0]['morningFree'],'参加11:35开始的KE0166，不应列上午无航班')
+
+    def test_current_morning_summary_follows_edits_formal_clear_undo_and_restart(self):
+        directory, wb = self.workspace()
+        config = small_configuration(None)
+        config['day']['flights'][1].update(windowStart='14:00', windowEnd='14:30')
+        state = self.command(wb, 'import-complete-configuration', config)
+        pid = state['selectedPlanId']
+        self.assertEqual([], state['relaxedShiftSummary']['morningFree'])
+        self.command(wb, 'edit-cell', {'cellId': 'c0', 'text': '甲'}, pid)
+        self.command(wb, 'edit-cell', {'cellId': 'c1', 'text': '乙'}, pid)
+        names = lambda summary: [p['memberName'] for p in summary['morningFree']]
+        state = self.command(wb, 'adopt', pid=pid)
+        self.assertEqual(['乙'], names(state['relaxedShiftSummary']))
+        self.assertEqual(['甲'], [p['memberName'] for p in state['relaxedShiftSummary']['afternoonRest']])
+        state = self.command(wb, 'edit-cell', {'cellId': 'c0', 'text': '乙'}, pid)
+        self.assertEqual([], names(state['relaxedShiftSummary']))
+        self.assertEqual(['乙'], names(state['formalRelaxedShiftSummary']))
+        state = self.command(wb, 'undo-edit', pid=pid)
+        self.assertEqual(['乙'], names(state['relaxedShiftSummary']))
+        self.assertEqual(state['relaxedShiftSummary'], Workbench(directory/'state.sqlite3').snapshot()['relaxedShiftSummary'])
+        state = self.command(wb, 'clear-draft', pid=pid)
+        self.assertEqual([], names(state['relaxedShiftSummary']))
+        self.assertEqual(['乙'], names(state['formalRelaxedShiftSummary']))
+
+    def test_morning_uses_all_covered_flights_and_service_day_boundaries(self):
+        scene=self.scenario(start=730,end=770)
+        late=scene.flights[0]
+        early=Flight('ke','KE0166',scene.service_date,695,770)
+        def morning(s):return self.fact(s)[0]['morningFree']
+        covered=replace(scene,flights=(late,early),tasks=(replace(scene.tasks[0],covered_flight_ids=(late.id,'ke')),))
+        self.assertFalse(morning(covered),'共享任务显示在午后航班，但覆盖11:35航班仍不算上午空')
+        for start,end,expected in [(720,770,True),(719,770,False),(-60,0,True),(-60,1,False),(1500,1560,True)]:
+            with self.subTest(start=start,end=end):
+                s=replace(scene,flights=(replace(late,window_start=start,window_end=end),))
+                self.assertEqual(expected,morning(s))
+        # Early preparation for a noon flight is still actual morning work.
+        s=replace(scene,flights=(replace(late,window_start=720),),tasks=(replace(scene.tasks[0],start=710),))
+        self.assertFalse(morning(s))
+
+    def test_morning_boarding_current_formal_monthly_migration_keep_actual_assignments(self):
+        directory,wb=self.workspace()
+        config=small_configuration(None)
+        config['day']['flights'][0].update(flightNo='KE0166',windowStart='11:35',windowEnd='12:50')
+        config['day']['flights'][1].update(windowStart='14:00',windowEnd='14:30')
+        config['day']['cells'][0].update(flightNo='KE0166',workStart='12:10',workEnd='12:50')
+        config['day']['cells'][1].update(workStart='14:00',workEnd='14:30')
+        config['day']['roleConfigs'][0]['workMode']='timed'
+        state=self.command(wb,'import-complete-configuration',config);pid=state['selectedPlanId']
+        self.command(wb,'edit-cell',{'cellId':'c0','text':'甲'},pid)
+        state=self.command(wb,'edit-cell',{'cellId':'c1','text':'乙'},pid)
+        self.assertEqual(2,len(state['plans'][pid]['draft']))
+        self.assertEqual('12:10',next(t['start'] for t in state['plans'][pid]['schedule']['tasks'] if t['flightId']=='f0'))
+        names=lambda s:[p['memberName'] for p in s['morningFree']]
+        self.assertEqual(['乙'],names(state['relaxedShiftSummary']))
+        state=self.command(wb,'adopt',pid=pid)
+        record=deepcopy(wb.backup()['state']['plans'][pid]['adopted'])
+        report=wb.relaxed_shift_statistics('2026-08')
+        self.assertEqual(0,next(r for r in report['rows'] if r['memberName']=='甲')['morningFreeCount'])
+        state=self.command(wb,'edit-cell',{'cellId':'c0','text':'乙'},pid)
+        self.assertEqual([],names(state['relaxedShiftSummary']))
+        self.assertEqual(['乙'],names(state['formalRelaxedShiftSummary']))
+        state=self.command(wb,'undo-edit',pid=pid)
+        self.assertEqual(['乙'],names(state['relaxedShiftSummary']))
+        content=wb.export_complete_configuration(pid)
+        other=Workbench(directory/'imported.sqlite3')
+        state=other.execute(other.snapshot()['revision'],'import-complete-configuration',import_complete_configuration(content))
+        state=Workbench(directory/'imported.sqlite3').snapshot()
+        self.assertEqual(['乙'],names(state['relaxedShiftSummary']))
+        self.assertEqual(record,wb.backup()['state']['plans'][pid]['adopted'])
+        self.assertEqual(['乙'],names(Workbench(directory/'state.sqlite3').snapshot()['relaxedShiftSummary']))
+
     def test_matrix_daily_boundaries_and_no_double_count(self):
         morning = self.scenario(start=600, end=720)
         noon = self.scenario(start=720, end=750)

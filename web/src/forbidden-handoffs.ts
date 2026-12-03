@@ -1,5 +1,6 @@
 import {flowRoles,flowRoleOptions as options,flowRoleNotice,flowFlightScopes,html, type WorkRules, type State, type ForbiddenHandoff, type FlowFlightScope} from './workbench-model';
 import {ruleScopeSections,ruleCardId,revealRule} from './rule-scope-view';
+import {sourceFlightScope} from './flight-scope-input';
 
 const scopes=flowFlightScopes;
 
@@ -25,7 +26,8 @@ export function forbiddenHandoffsHtml(state:State,rules:WorkRules,kind='base'):s
     ${ruleScopeSections(rules.forbiddenHandoffs??[],`forbidden-${kind}`, (row,i)=>`<details id="${ruleCardId('forbidden-card',kind,row.flightNo,row.sourceRole)}" class="flow-rule rule-card ${row.flightNo==='*'?'is-common':'is-exception'}" data-forbidden-rule="${i}">
       <summary><span class="rule-scope-badge">${row.flightNo==='*'?'通用':html(row.flightNo)+' 特例'}</span><strong>${html(row.sourceRole)}</strong><span class="rule-status">${row.enabled?'已启用':'已停用'}</span><span data-rule-path>${row.targets.length?'禁止接续：'+row.targets.map(t=>`${html(t.role)}（${scopes[t.flightScope]}）`).join('、'):'尚未添加禁止目标'}</span><span class="chevron" aria-hidden="true">⌄</span></summary><div class="rule-card-body">
       ${flowRoleNotice(roles,[row.sourceRole,...row.targets.map(target=>target.role)])}
-      <div class="form-grid">${row.flightNo==='*'?'':`<label>来源航班<input data-forbidden-scope value="${html(row.flightNo)}" placeholder="CX* 或 CX937" /></label>`}
+      ${sourceFlightScope(row.flightNo)!==row.flightNo?`<p class="inactive-rule-note" data-forbidden-old-scope>旧值“${html(row.flightNo)}”只按原编号匹配。若要覆盖该航司，请将来源航班改为“${html(sourceFlightScope(row.flightNo))}”，保存配置后重新排班。</p>`:""}
+      <div class="form-grid">${row.flightNo==='*'?'':`<label>来源航班<input data-forbidden-scope value="${html(row.flightNo)}" placeholder="如 KE、KE0166 或 KE*" /></label>`}
       <label>来源岗位<select data-forbidden-source>${options(roles,row.sourceRole)}</select></label>
       <label class="switch-label"><input type="checkbox" data-forbidden-enabled ${row.enabled?'checked':''} ${row.targets.length?'':'disabled'}/>启用禁止衔接</label></div>
       <p class="section-note">勾选要禁止接续的目标岗位，可多选。“全选”和“清空”只作用于所在航班范围；本航班不能选择来源岗位自身。</p>
@@ -43,7 +45,7 @@ export function forbiddenHandoffsHtml(state:State,rules:WorkRules,kind='base'):s
       ${row.flightNo==='*'?'':'<p class="section-note">特例替换此来源的全部通用目标；关闭不回退，删除恢复继承。</p>'}
     </div></details>`,{
       common:'<div class="button-row rule-add-actions"><button type="button" class="btn btn-outline-primary" data-forbidden-add-rule>＋ 增加通用规则</button></div>',
-      exceptions:`<details id="forbidden-${kind}-add-exception" class="forbidden-exception-add"><summary>＋ 增加航班特例</summary><div class="forbidden-exception-form"><label>来源航班<input data-forbidden-exception-flight placeholder="CX937 或 CX*" /></label><label>来源岗位<select data-forbidden-exception-source><option value="">请选择来源岗位</option>${options(roles,'')}</select></label><button type="button" class="btn btn-sm" data-forbidden-add-exception ${roles.length?'':'disabled'}>添加特例</button><p class="section-note">选择航班和岗位后添加，沿用该岗位的通用设置作为起点，再单独调整。</p><p class="forbidden-exception-error" data-forbidden-exception-error role="status" hidden></p></div></details>`,
+      exceptions:`<details id="forbidden-${kind}-add-exception" class="forbidden-exception-add"><summary>＋ 增加航班特例</summary><div class="forbidden-exception-form"><label>来源航班<input data-forbidden-exception-flight placeholder="如 KE、KE0166 或 KE*" /></label><label>来源岗位<select data-forbidden-exception-source><option value="">请选择来源岗位</option>${options(roles,'')}</select></label><button type="button" class="btn btn-sm" data-forbidden-add-exception ${roles.length?'':'disabled'}>添加特例</button><p class="section-note">可输入航司代码 KE（保存为 KE*）、完整航班号 KE0166 或显式系列 KE*。添加后沿用该岗位的通用设置，再单独调整。</p><p class="forbidden-exception-error" data-forbidden-exception-error role="status" hidden></p></div></details>`,
     })}
     </section>`;
 }
@@ -73,7 +75,7 @@ export function bindForbiddenHandoffs(container:HTMLElement,state:State,modify:(
     const flight=container.querySelector<HTMLInputElement>('[data-forbidden-exception-flight]')!;
     const source=container.querySelector<HTMLSelectElement>('[data-forbidden-exception-source]')!;
     const message=container.querySelector<HTMLElement>('[data-forbidden-exception-error]')!;
-    const scope=flight.value.trim().toUpperCase(),role=source.value;
+    const scope=sourceFlightScope(flight.value),role=source.value;
     const reject=(text:string,input:HTMLElement)=>{message.textContent=text;message.hidden=false;input.focus();};
     if(!scope||scope==='*'||scope==='通用'){reject('请填写具体航班或航班系列；通用规则请在上方通用设置中新增。',flight);return;}
     if(!roles.includes(role)){reject('请选择来源岗位。',source);return;}
@@ -90,8 +92,10 @@ export function bindForbiddenHandoffs(container:HTMLElement,state:State,modify:(
     const i=Number(card.dataset.forbiddenRule);
     const scopeInput=card.querySelector<HTMLInputElement>('[data-forbidden-scope]');
     if(scopeInput)scopeInput.onchange=e=>change(i,row=>{
-      const input=e.target as HTMLInputElement,v=input.value.trim().toUpperCase();
+      const input=e.target as HTMLInputElement,v=sourceFlightScope(input.value);
       if(!v||v==='*'||v==='通用'){alert('航班特例请填写具体航班或航班系列；通用规则请在通用设置中维护。');return;}
+      const existing=(state.workRules?.forbiddenHandoffs??[]).find((other,index)=>index!==i&&other.flightNo===v&&other.sourceRole===row.sourceRole);
+      if(existing){alert('该航班与来源岗位已有特例，请直接修改已有条目。');return;}
       row.flightNo=v;
     });
     card.querySelector<HTMLSelectElement>('[data-forbidden-source]')!.onchange=e=>change(i,row=>{
