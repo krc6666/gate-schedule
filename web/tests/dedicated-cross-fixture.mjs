@@ -14,6 +14,9 @@ export function dedicatedCrossConfiguration() {
       dedicatedFlightProtection:true,flowPreferences:handoffPreferences,workRules,
       roleConfigs:roles.map(roleName=>({roleName,requiredCount:0,workMode:roleName===source?'arrival':'boarding',
         exclusiveSameFlight:roleName===source,concurrent:roleName!==source,
+        // Keep the source interval explicit when imported after other cases
+        // that saved a global arrival-role timing in the same workspace.
+        ...(roleName===source?{relativeTiming:{anchor:'arrival',offsetMinutes:0,durationMinutes:80}}:{}),
         ...(roleName===target?{relativeTiming:{anchor:'arrival',offsetMinutes:30,durationMinutes:30}}:{})})),
       memberConfigs:[{memberName:person,eligibleRoleNames:roles}],
       memberAvailability:[{memberName:person,participating:true}],extraOccupancies:[],

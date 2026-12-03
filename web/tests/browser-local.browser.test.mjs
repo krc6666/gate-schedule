@@ -658,17 +658,41 @@ print(json.dumps(d))`],{cwd:repo,encoding:'utf8'}));
   assert.ok(await evaluate('[...document.querySelectorAll("[data-flow-target] option")].some(o=>o.value==="秩序维护"&&!o.disabled)'));
   assert.ok((await state('B')).flowRuleRoles.includes('登机主验'));
   assert.deepEqual((await state('B')).plans[orderedPlan.id].formalIssues.filter(i=>i.code==='coverage_order_unmet'),orderHints);
-  // Run the corrected dedicated contract in the shipped WASM solver too.
+  // Dedicated people cannot cover another overlapping flight, even when their
+  // actual task intervals touch. Check refusal and legal boundary cases in WASM.
   console.log('WASM integration: dedicated roles and selected flights');
   const dedicatedInput=dedicatedCrossConfiguration();
-  const dedicatedImported=await command('B','import-complete-configuration',dedicatedInput);
-  const dedicatedId=dedicatedImported.selectedPlanId;
-  const dedicatedStart=await evaluate(`fetch('/api/groups/B/workspace/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(${JSON.stringify({expectedRevision:dedicatedImported.revision,action:'solve',planId:dedicatedId})})}).then(r=>r.json())`);
-  const dedicatedDone=await until(async()=>{const r=await evaluate(`fetch('/api/groups/B/workspace/runs/${dedicatedStart.id}').then(r=>r.json())`);return r.status!=='running'?r:false},'WASM专岗跨班接续');
-  assert.equal(dedicatedDone.status,'completed',JSON.stringify(dedicatedDone));
-  const dedicatedState=await state('B'),dedicatedPlan=dedicatedState.plans[dedicatedId];
+  await command('B','import-complete-configuration',dedicatedInput);
+  let dedicatedPlan=await solveCoverage();
+  const dedicatedId=dedicatedPlan.id;
+  const dedicatedWorker=(await state('B')).people.find(p=>p.name==='跨班验证员').id;
+  const sourceTask=dedicatedPlan.schedule.tasks.find(t=>t.roleId==='入境申报');
+  const targetTask=dedicatedPlan.schedule.tasks.find(t=>t.roleId==='登机人证核对/队伍秩序维护');
+  assert.equal(dedicatedPlan.schedule.tasks.length,2,'两个真实需求都必须生成');
+  assert.equal(sourceTask.exclusiveSameFlight,true);
+  assert.equal(sourceTask.end,targetTask.start,'实际工作相接仍受航班窗口重叠保护');
+  assert.deepEqual(dedicatedPlan.draft,[{taskId:sourceTask.id,memberId:dedicatedWorker}]);
+  assert.equal(dedicatedPlan.valid,false,'一人不能填满两个重叠航班的专岗保障');
+  assert.deepEqual(dedicatedPlan.issues.map(i=>[i.code,i.taskId]),[['coverage_shortfall',targetTask.id]]);
+  await command('B','assign',{assignments:[...dedicatedPlan.draft,{taskId:targetTask.id,memberId:dedicatedWorker}]},dedicatedId);
+  dedicatedPlan=(await state('B')).plans[dedicatedId];
+  assert.equal(dedicatedPlan.valid,false);
+  assert.ok(dedicatedPlan.issues.some(i=>i.code==='dedicated_flight_overlap'),'人工强塞也必须检出专岗跨班冲突');
+  await command('B','undo-edit',{},dedicatedId);
+  // Ordinary roles retain the configured cross-flight handoff.
+  const ordinaryInput=structuredClone(dedicatedInput);
+  ordinaryInput.day.roleConfigs.find(r=>r.roleName==='入境申报').exclusiveSameFlight=false;
+  await command('B','import-complete-configuration',ordinaryInput);
+  dedicatedPlan=await solveCoverage();
   assert.equal(dedicatedPlan.valid,true,JSON.stringify(dedicatedPlan.issues));
-  const dedicatedWorker=dedicatedState.people.find(p=>p.name==='跨班验证员').id;
+  assert.equal(dedicatedPlan.draft.filter(a=>a.memberId===dedicatedWorker).length,2);
+  // Flight windows that only touch are legal for a dedicated source too.
+  const touchingInput=structuredClone(dedicatedInput);
+  touchingInput.day.flights[1].windowStart=touchingInput.day.flights[0].windowEnd;
+  for(const preferences of [touchingInput.handoffPreferences,touchingInput.day.flowPreferences])delete preferences[0].targetFlightScopes;
+  await command('B','import-complete-configuration',touchingInput);
+  dedicatedPlan=await solveCoverage();
+  assert.equal(dedicatedPlan.valid,true,JSON.stringify(dedicatedPlan.issues));
   assert.equal(dedicatedPlan.draft.filter(a=>a.memberId===dedicatedWorker).length,2);
   assert.ok(dedicatedPlan.schedule.tasks.some(t=>t.roleId==='入境申报'&&t.exclusiveSameFlight));
   await reload();
