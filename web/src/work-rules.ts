@@ -38,12 +38,13 @@ function editor(state: State, rules: WorkRules, kind: string, plan:Plan|null): s
     ${category('separation-rules','禁止同人集合',`${groups.length} 项 · ${groups.filter(g=>g.enabled).length} 项启用`,separation)}
     ${category('forbidden-rules','禁止衔接',`${rules.forbiddenHandoffs?.length??0} 项 · ${rules.forbiddenHandoffs?.filter(r=>r.enabled).length??0} 项启用`,forbiddenHandoffsHtml(state,rules,kind))}
     ${category('staffing-rules','优先分人',`${rules.staffingBalanceEnabled?'通用分担已启用 · '+staffingBalanceScopeLabel(rules):'通用分担未启用'} · ${rules.staffingPreferences?.length??0} 项岗位偏好 · ${rules.staffingPreferences?.filter(r=>r.enabled).length??0} 项启用 · 缺人允许兼任`,staffingPreferencesHtml(state,rules,kind))}
+    ${category('compact-work-rules','工作安排紧凑',rules.compactWorkEnabled?'已启用 · 重新排班后生效':'未启用 · 默认关闭',`<label class="switch-label"><input type="checkbox" data-compact-work ${rules.compactWorkEnabled?'checked':''} />尽量紧凑安排工作，减少长时间空等</label><p class="section-note">适用于普通全天人员。先满足岗位覆盖、资格、固定安排、半休已选航班及原有接续、分担、轮换和均衡偏好，再尽量缩短最长个人首末工作跨度、总跨度和中间空等，按明确工作时间的真实分钟计算。保持每人的任务数和航班数，不靠多塞工作填空档。</p><p class="section-note">默认关闭；保存后重新排班生效，已有班表和正式历史不自动改写。未明确工作时间的任务及其承担人员保持原安排，不能据此保证所有人连续工作或都能早下班。</p>`)}
     ${category('work-relation-rules','其他岗位关系',`${rules.pairs.length} 项旧关系 · 高级维护`,`${kind==='base'?'<button id="load-confirmed-work-rules" type="button" class="btn btn-sm btn-outline-secondary">载入已确认规则</button>':''}${legacyEditor(state,rules)}`)}
     </div>`;
 }
 export function workRulesHtml(state: State, day: Day | null, plan: Plan | null): string {
   const current = state.workRules ?? empty();
-  return `${day?.workRulesOverride?'<p class="inactive-rule-note" role="status">当天独立规则已开启：下方长期集合、禁止衔接和优先分人不会用于当天排班，请编辑“当天临时例外”或关闭当天独立规则。</p>':''}${editor(state,current,'base',plan)}${day ? ruleCategory('day-work-relations','当天临时例外',day.workRulesOverride?'已开启，覆盖长期大件、集合、禁止和优先分人规则':'未开启 · 沿用长期规则',`<label class="switch-label"><input id="day-work-override" type="checkbox" ${day.workRulesOverride?'checked':''} />仅当天使用独立大件、分人、禁止衔接及优先分人规则</label>${day.workRulesOverride?editor(state,day.workRules??current,'day',plan):''}`):''}`;
+  return `${day?.workRulesOverride?'<p class="inactive-rule-note" role="status">当天独立规则已开启：下方长期大件、集合、禁止衔接、优先分人和紧凑设置不会用于当天排班，请编辑“当天临时例外”或关闭当天独立规则。</p>':''}${editor(state,current,'base',plan)}${day ? ruleCategory('day-work-relations','当天临时例外',day.workRulesOverride?'已开启，覆盖长期大件、集合、禁止、优先分人和紧凑设置':'未开启 · 沿用长期规则',`<label class="switch-label"><input id="day-work-override" type="checkbox" ${day.workRulesOverride?'checked':''} />仅当天使用独立大件、分人、禁止衔接、优先分人和紧凑设置</label>${day.workRulesOverride?editor(state,day.workRules??current,'day',plan):''}`):''}`;
 }
 export function bindWorkRules(root: HTMLElement, state: State, day: Day | null, onRules: (rules: WorkRules) => void, onDay: () => void, render: () => void, savedRules = state.workRules): void {
   let base = structuredClone(state.workRules ?? empty());
@@ -69,6 +70,7 @@ export function bindWorkRules(root: HTMLElement, state: State, day: Day | null, 
     if('baggageEnabled' in base)next.baggageEnabled=base.baggageEnabled;
     if('staffingPreferences' in base)next.staffingPreferences=structuredClone(base.staffingPreferences);
     if('staffingBalanceEnabled' in base)next.staffingBalanceEnabled=base.staffingBalanceEnabled;
+    if('compactWorkEnabled' in base)next.compactWorkEnabled=base.compactWorkEnabled;
     if('staffingBalanceFlights' in base)next.staffingBalanceFlights=structuredClone(base.staffingBalanceFlights);
     onRules(next);render();
   });
@@ -77,6 +79,7 @@ export function bindWorkRules(root: HTMLElement, state: State, day: Day | null, 
   });
   root.querySelectorAll<HTMLElement>('[data-work-editor]').forEach(container => {
     const kind=container.dataset.workEditor!;
+    container.querySelector<HTMLInputElement>('[data-compact-work]')!.onchange=e=>modify(kind,r=>{r.compactWorkEnabled=(e.target as HTMLInputElement).checked;},true);
     bindBaggageWindow(container,state,(fn,repaint)=>modify(kind,fn,repaint));
     bindForbiddenHandoffs(container,{...state,workRules:kind==='day'?day?.workRules:base},(fn,repaint)=>modify(kind,fn,repaint),root);
     bindStaffingPreferences(container,{...state,workRules:kind==='day'?day?.workRules:base},(fn,repaint)=>modify(kind,fn,repaint),root);

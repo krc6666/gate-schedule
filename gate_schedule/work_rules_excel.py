@@ -128,6 +128,8 @@ def write_work_rules(book, settings, day, rotation_minutes, rotation_enabled):
     for label,rules in [('长期',settings),('当天',day.get('workRules') if day.get('workRulesOverride') else None)]:
         if rules is None:
             continue
+        if 'compactWorkEnabled' in rules:
+            meta.append([label+'尽量紧凑安排工作', '是' if rules['compactWorkEnabled'] else '否'])
         if 'staffingBalanceEnabled' in rules:
             meta.append([label+'启用通用人员分担', '是' if rules['staffingBalanceEnabled'] else '否'])
         if 'staffingBalanceFlights' in rules:
@@ -194,6 +196,11 @@ def read_work_rules(book, data):
         raise ValueError('岗位搭配版本或当天设置标记无效')
     by_scope = {'长期':empty_work_rules(),'当天':empty_work_rules()}
     for label, rules in by_scope.items():
+        compact_key = label+'尽量紧凑安排工作'
+        if compact_key in meta:
+            if meta[compact_key] not in {'是', '否'}:
+                raise ValueError('尽量紧凑安排工作须为是或否')
+            rules['compactWorkEnabled'] = meta[compact_key] == '是'
         staffing_key = label+'启用通用人员分担'
         if staffing_key in meta:
             if meta[staffing_key] not in {'是', '否'}:

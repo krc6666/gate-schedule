@@ -1,4 +1,5 @@
 import {staffingGeneralAcceptance} from './staffing-general-acceptance.mjs';
+import {compactWorkAcceptance} from './compact-work-acceptance.mjs';
 import {staffingPreferencesAcceptance} from './staffing-preferences-acceptance.mjs';
 import {scheduleStaffSummaryAcceptance} from './schedule-staff-summary-acceptance.mjs';
 import {baggageEnabledAcceptance} from './baggage-enabled-acceptance.mjs';
@@ -166,7 +167,7 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
   // Keep the familiar entry name visible while its editor is collapsed.
   // This exercises the actual dev.py entry when GATE_TEST_CLOUD_DEV=1.
   const beforeRuleNavigation=await evaluate('fetch("/api/groups/A/workspace/backup").then(r=>r.json())');
-  if(process.env.GATE_TEST_STAFFING_GENERAL_ONLY==='1'||process.env.GATE_TEST_STAFFING_PREFERENCES_ONLY==='1'||process.env.GATE_TEST_STAFF_SUMMARY_ONLY==='1'||process.env.GATE_TEST_BAGGAGE_ENABLED_ONLY==='1'||process.env.GATE_TEST_AIRLINE_FLOW_ONLY==='1'||process.env.GATE_TEST_PERSONNEL_NUMBERING_ONLY==='1'||process.env.GATE_TEST_EXCEL_LAYOUT_ONLY==='1'||process.env.GATE_TEST_DUTY_SUMMARY_ONLY==='1'||process.env.GATE_TEST_ROLE_COLUMN_ONLY==='1'||process.env.GATE_TEST_CURRENT_SCHEDULE_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TEMPLATE_ONLY==='1'||process.env.GATE_TEST_DAILY_LIMITS_ONLY==='1'||process.env.GATE_TEST_DUTY_PERSONNEL_ONLY==='1'||process.env.GATE_TEST_DUTY_EVENING_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TIMING_ONLY==='1'||process.env.GATE_TEST_FIXED_CELL_NAMES_ONLY==='1'||process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'||process.env.GATE_TEST_ROLE_TIMING_ONLY==='1'||process.env.GATE_TEST_SUPPORT_MODE_ONLY==='1'||process.env.GATE_TEST_HALF_REST_ONLY==='1'||process.env.GATE_TEST_CELL_NOTES_ONLY==='1'||process.env.GATE_TEST_TWO_BAGGAGE_ONLY==='1'||process.env.GATE_TEST_FLEXIBLE_RELEASE_ONLY==='1'||process.env.GATE_TEST_FORBIDDEN_SELECTION_ONLY==='1'){
+  if(process.env.GATE_TEST_COMPACT_WORK_ONLY==='1'||process.env.GATE_TEST_STAFFING_GENERAL_ONLY==='1'||process.env.GATE_TEST_STAFFING_PREFERENCES_ONLY==='1'||process.env.GATE_TEST_STAFF_SUMMARY_ONLY==='1'||process.env.GATE_TEST_BAGGAGE_ENABLED_ONLY==='1'||process.env.GATE_TEST_AIRLINE_FLOW_ONLY==='1'||process.env.GATE_TEST_PERSONNEL_NUMBERING_ONLY==='1'||process.env.GATE_TEST_EXCEL_LAYOUT_ONLY==='1'||process.env.GATE_TEST_DUTY_SUMMARY_ONLY==='1'||process.env.GATE_TEST_ROLE_COLUMN_ONLY==='1'||process.env.GATE_TEST_CURRENT_SCHEDULE_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TEMPLATE_ONLY==='1'||process.env.GATE_TEST_DAILY_LIMITS_ONLY==='1'||process.env.GATE_TEST_DUTY_PERSONNEL_ONLY==='1'||process.env.GATE_TEST_DUTY_EVENING_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TIMING_ONLY==='1'||process.env.GATE_TEST_FIXED_CELL_NAMES_ONLY==='1'||process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'||process.env.GATE_TEST_ROLE_TIMING_ONLY==='1'||process.env.GATE_TEST_SUPPORT_MODE_ONLY==='1'||process.env.GATE_TEST_HALF_REST_ONLY==='1'||process.env.GATE_TEST_CELL_NOTES_ONLY==='1'||process.env.GATE_TEST_TWO_BAGGAGE_ONLY==='1'||process.env.GATE_TEST_FLEXIBLE_RELEASE_ONLY==='1'||process.env.GATE_TEST_FORBIDDEN_SELECTION_ONLY==='1'){
     const state=group=>evaluate(`fetch('/api/groups/${group}/workspace').then(r=>r.json())`);
     const command=async(group,action,payload={},planId)=>{
       const current=await state(group);
@@ -178,7 +179,9 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
       await click('.cloud-more summary');await click('#cloud-logout');await until(()=>holder==='','释放隔离会话');
       await evaluate('location.reload();true');await login();await ready();
     };
-    if(process.env.GATE_TEST_STAFFING_GENERAL_ONLY==='1'){
+    if(process.env.GATE_TEST_COMPACT_WORK_ONLY==='1'){
+      await compactWorkAcceptance({command,state,evaluate,reload,call,directory});
+    }else if(process.env.GATE_TEST_STAFFING_GENERAL_ONLY==='1'){
       await staffingGeneralAcceptance({command,state,evaluate,reload,call,directory,dialogs});
     }else if(process.env.GATE_TEST_STAFFING_PREFERENCES_ONLY==='1'){
       await staffingPreferencesAcceptance({command,state,evaluate,reload,call,directory});

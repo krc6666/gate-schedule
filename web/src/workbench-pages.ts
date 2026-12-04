@@ -72,6 +72,7 @@ export function rulesPage(state: State, p: Plan | null, day: Day | null): string
     ['separation-rules-base','必须分人','禁止同人集合','哪些岗位必须由不同人承担','separation'],
     ['forbidden-rules-base','禁止组合','禁止衔接','哪些岗位之间不能接续','forbidden'],
     ['staffing-rules-base','优先分担','优先分人','有可用人员先分担，缺人允许兼任','staffing'],
+    ['compact-work-rules-base','减少空等','工作安排紧凑','按真实分钟缩短首末跨度和空等','staffing'],
   ].map(([id,tag,title,description,kind])=>`<button type="button" class="rules-shortcut shortcut-${kind}" data-rule-jump="${id}"><span>${tag}<span aria-hidden="true">↗</span></span><strong>${title}</strong><small>${description}</small></button>`).join('')}</nav>
   <div class="rules-toolbar"><label>搜索规则<input id="rules-search" type="search" placeholder="输入岗位、轮换、差距、走动等关键词" /></label><div class="button-row rules-disclosure-actions" role="group" aria-label="规则展开与收起"><button id="rules-expand-all" type="button" class="btn btn-outline-secondary">全部展开</button><button id="rules-collapse-all" type="button" class="btn btn-outline-secondary">全部收起</button></div><span id="rules-save-status" role="status">已保存</span><button id="save-rules" class="btn btn-primary">保存配置</button></div><p class="section-note">点击类别或条目标题展开；新增入口在各类别上方。修改后统一点击“保存配置”，长期规则重新排班后生效，原班表保留。</p><p id="rules-search-empty" hidden role="status">没有找到相关规则，请换个关键词。</p>
   ${group("daily-role-limit-rules", "每日岗位次数上限", `已启用 ${state.dailyRoleLimits?.filter(r=>r.enabled).length ?? 0} 个岗位 · 全天跨航班累计`, dailyLimits)}

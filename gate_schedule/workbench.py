@@ -310,6 +310,10 @@ class Workbench:
 
     def _save_day_input(self, state, plan, payload):
         day = deepcopy(payload["day"])
+        if day.get('workRulesOverride') and plan['day'].get('workRulesOverride'):
+            previous = plan['day'].get('workRules') or {}
+            if 'compactWorkEnabled' in previous:
+                day.setdefault('workRules', {}).setdefault('compactWorkEnabled', previous['compactWorkEnabled'])
         if day["serviceDate"] != plan["day"]["serviceDate"]:
             raise WorkspaceError("修改日期请新建计划，避免覆盖原工作")
         day['roleConfigs'] = [single_switch_role_settings(r) for r in day['roleConfigs']]
@@ -363,6 +367,8 @@ class Workbench:
             self._save_preferences(state, payload)
             if 'workRules' in payload:
                 rules = deepcopy(payload['workRules'])
+                if 'compactWorkEnabled' in state.get('workRules', {}):
+                    rules.setdefault('compactWorkEnabled', state['workRules']['compactWorkEnabled'])
                 if 'baggageEnabled' in state.get('workRules', {}):
                     rules.setdefault('baggageEnabled', state['workRules']['baggageEnabled'])
                 if 'staffingPreferences' in state.get('workRules', {}):

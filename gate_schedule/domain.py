@@ -683,6 +683,35 @@ def task_flight_ids(task: Task) -> tuple[str, ...]:
     return tuple(dict.fromkeys(task.covered_flight_ids)) if task.covered_flight_ids else ((task.flight_id,) if task.flight_id is not None else ())
 
 
+def task_work_interval(task: Task) -> tuple[int, int] | None:
+    """Only explicitly timed tasks describe actual occupied minutes, including extra work."""
+    return (task.start, task.end) if task.timing_mode == 'exact' else None
+
+
+def work_time_segments(tasks):
+    """Partition real intervals once; overlapping/shared work contributes busy minutes once."""
+    intervals = {task.id: task_work_interval(task) for task in tasks}
+    intervals = {key: value for key, value in intervals.items() if value is not None}
+    points = sorted({point for interval in intervals.values() for point in interval})
+    return tuple((start, end, tuple(key for key, (a, b) in intervals.items() if a <= start and b >= end))
+                 for start, end in zip(points, points[1:])
+                 if any(a <= start and b >= end for a, b in intervals.values()))
+
+
+def member_work_minutes(scenario, assignments):
+    """Actual (first-to-last span, internal waiting) per person; unknown timing is omitted."""
+    tasks = {task.id: task for task in scenario.tasks}
+    result = {}
+    for member in scenario.members:
+        selected = {a.task_id for a in assignments if a.member_id == member.id}
+        intervals = [task_work_interval(tasks[key]) for key in selected]
+        intervals = [interval for interval in intervals if interval is not None]
+        span = max(b for a, b in intervals) - min(a for a, b in intervals) if intervals else 0
+        busy = sum(b-a for a,b,_ in work_time_segments([tasks[key] for key in selected]))
+        result[member.id] = (span, span-busy)
+    return result
+
+
 def task_dedicated_flight_ids(task: Task) -> tuple[str, ...]:
     return (task.exclusive_flight_ids or task_flight_ids(task)) if task.exclusive_same_flight else ()
 
@@ -1670,8 +1699,10 @@ def validate_baggage_window(value):
 
 
 def validate_work_rules(value, role_names=None):
-    if not isinstance(value, dict) or not {'pairs', 'baggage'} <= set(value) or set(value) - {'pairs','baggage','separationGroups','forbiddenHandoffs','staffingPreferences','staffingBalanceEnabled','staffingBalanceFlights','baggageWindow','baggageEnabled'} or any(not isinstance(value[k], list) for k in value if k not in {'baggageWindow','baggageEnabled','staffingBalanceEnabled'}):
+    if not isinstance(value, dict) or not {'pairs', 'baggage'} <= set(value) or set(value) - {'pairs','baggage','separationGroups','forbiddenHandoffs','staffingPreferences','staffingBalanceEnabled','staffingBalanceFlights','compactWorkEnabled','baggageWindow','baggageEnabled'} or any(not isinstance(value[k], list) for k in value if k not in {'baggageWindow','baggageEnabled','staffingBalanceEnabled','compactWorkEnabled'}):
         raise ValueError('岗位搭配设置须包含岗位关系和大件轮次去向')
+    if 'compactWorkEnabled' in value and type(value['compactWorkEnabled']) is not bool:
+        raise ValueError('工作安排紧凑开关必须是布尔值')
     if 'staffingBalanceEnabled' in value and type(value['staffingBalanceEnabled']) is not bool:
         raise ValueError('通用人员分担开关必须是布尔值')
     if 'staffingBalanceFlights' in value:

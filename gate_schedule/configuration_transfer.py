@@ -137,7 +137,7 @@ def _apply_configuration(state, payload):
                     retained_chain_count=len(retained)
                     incoming.extend(retained)
             if key == 'workRules':
-                for field in ('separationGroups','forbiddenHandoffs','staffingPreferences','staffingBalanceEnabled','staffingBalanceFlights','baggageWindow','baggageEnabled'):
+                for field in ('separationGroups','forbiddenHandoffs','staffingPreferences','staffingBalanceEnabled','staffingBalanceFlights','compactWorkEnabled','baggageWindow','baggageEnabled'):
                     if field not in incoming and field in state.get('workRules', {}):
                         incoming[field] = deepcopy(state['workRules'][field])
                 window = incoming.get('baggageWindow')
@@ -224,6 +224,10 @@ def _apply_configuration(state, payload):
     # alternative schedules.
     from .workspace_workflow import plan_for_date
     existing = plan_for_date(state, day['serviceDate'])
+    if day.get('workRulesOverride') and existing and existing['day'].get('workRulesOverride'):
+        previous = existing['day'].get('workRules') or {}
+        if 'compactWorkEnabled' in previous:
+            day.setdefault('workRules', {}).setdefault('compactWorkEnabled', previous['compactWorkEnabled'])
     plan_id = existing['id'] if existing else str(uuid4())
     plan = {"id": plan_id, "day": day, "inputRevision": 0, "draft": [], "adopted": None, "rotationMinutes": data["rotationMinutes"], "rotationEnabled": data["rotationEnabled"], "memberIds": {}, "preview": None, "configurationSource": data["source"], "message": "完整Excel配置已载入，当天输入已更新，可直接自动排班。归档记录保留。"}
     plan["balanceSettings"] = deepcopy(state["balanceSettings"])

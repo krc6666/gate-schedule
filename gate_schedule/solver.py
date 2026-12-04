@@ -173,7 +173,11 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
             for m in people if k != 'earlyDeparture' or m.id not in duty_member_ids}) > 1
             for k in ('earlyDeparture', 'afternoonRest'))
         if needs_balance:
-            baseline = solve(scenario, min(1.5, time_limit_seconds / 2), allow_partial=allow_partial,
+            # The monthly opportunity budget belongs to the original scheduling
+            # goals; the final compact improvement must not redefine that budget.
+            from dataclasses import replace
+            normal_scenario = replace(scenario, work_rules={**(scenario.work_rules or {}), 'compactWorkEnabled': False}) if (scenario.work_rules or {}).get('compactWorkEnabled') else scenario
+            baseline = solve(normal_scenario, min(1.5, time_limit_seconds / 2), allow_partial=allow_partial,
                 previous_roles=previous_roles, handoff_preferences=legacy_handoff_preferences,
                 priority_counts=priority_counts, control=control, duty_member_ids=duty_member_ids, duty_preferences=duty_preferences)
             if baseline.status not in ('OPTIMAL', 'FEASIBLE'):
@@ -586,6 +590,29 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
                 completed = False
                 break
             model.add(objective == solver.value(objective))
+        if completed and assignments is not None and (scenario.work_rules or {}).get('compactWorkEnabled', False) and deadline <= monotonic():
+            completed = False
+        if (completed and assignments is not None and (scenario.work_rules or {}).get('compactWorkEnabled', False)
+                and deadline > monotonic() and not (control and control.stopped.is_set())):
+            from .compact_work import compact_objectives
+            compact = compact_objectives(model, scenario, variables,
+                                        _flight_participation_variables(model, scenario, variables), assignments)
+            for objective in compact:
+                remaining = deadline - monotonic()
+                if remaining <= 0 or control and control.stopped.is_set():
+                    completed = False
+                    break
+                solver.parameters.max_time_in_seconds = remaining
+                model.minimize(objective)
+                status = solver.solve(model, Solutions() if control else None)
+                if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                    completed = False
+                    break
+                assignments = assignments_from(solver)
+                if status != cp_model.OPTIMAL:
+                    completed = False
+                    break
+                model.add(objective == solver.value(objective))
     finally:
         if control:
             control.attach_solver(None)
