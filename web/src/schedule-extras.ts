@@ -50,6 +50,28 @@ export function scheduleExtras(state: State, p: Plan, schedule: Schedule | null)
   return `<details id="schedule-display-settings" class="sheet-zoom"><summary class="btn btn-sm btn-outline-secondary">显示</summary><div class="schedule-display-menu"><div class="schedule-size-control" role="group" aria-label="表格缩放"><span>表格缩放</span><button type="button" data-display-adjust="zoom:-10" title="缩小排班表" aria-label="缩小排班表">${controlIcon("zoomOut")}</button><output data-display-value="zoom" aria-label="当前表格比例">100%</output><button type="button" data-display-adjust="zoom:reset" title="恢复表格大小100%" aria-label="恢复表格大小100%">${controlIcon("reset")}</button><button type="button" data-display-adjust="zoom:+10" title="放大排班表" aria-label="放大排班表">${controlIcon("zoomIn")}</button></div><div class="schedule-size-control" role="group" aria-label="格内字体"><span>格内字体</span><button type="button" data-display-adjust="cellSize:-10" title="缩小格内字体" aria-label="缩小格内字体">${controlIcon("minus")}</button><output data-display-value="cellSize" aria-label="当前格内字体比例">100%</output><button type="button" data-display-adjust="cellSize:reset" title="恢复格内字体100%" aria-label="恢复格内字体100%">${controlIcon("reset")}</button><button type="button" data-display-adjust="cellSize:+10" title="放大格内字体" aria-label="放大格内字体">${controlIcon("plus")}</button></div><small>保持格子大小，姓名按每格空间放大；放满后不再增大。</small></div></details><section id="people-overview" class="wb-card"><h3 class="schedule-panel-heading">人员安排概览（${schedule.members.length}人）</h3><p class="text-muted">同一航班只统计一次；点击姓名定位原班表。</p><div class="wb-scroll"><table class="wb-table"><thead><tr><th>编号</th><th>姓名</th><th>航班数</th><th>参与航班</th></tr></thead><tbody>${rows.join("")}</tbody></table></div></section>${previousComparison(previous)}`;
 }
 export function bindScheduleExtras(root: HTMLElement, preferences: DisplayPreferences, save: (preferences: DisplayPreferences) => void): void {
+  const personCells = (memberId: string) => [...new Set(
+    [...root.querySelectorAll<HTMLElement>(".wb-matrix [data-drag-member]")]
+      .filter(el => el.dataset.dragMember === memberId)
+      .map(el => el.closest("td")!)
+  )];
+  const palette = root.querySelector<HTMLElement>("[data-schedule-palette]");
+  if (palette) {
+    const clearHover = () => root.querySelectorAll(".person-hovered").forEach(el => el.classList.remove("person-hovered"));
+    palette.onpointerover = event => {
+      if (event.pointerType === "touch") return;
+      const person = (event.target as Element).closest<HTMLElement>("[data-palette-member]");
+      if (!person || person.contains(event.relatedTarget as Node | null)) return;
+      clearHover();
+      personCells(person.dataset.paletteMember!).forEach(cell => cell.classList.add("person-hovered"));
+    };
+    palette.onpointerout = event => {
+      const person = (event.target as Element).closest("[data-palette-member]");
+      if (person && !person.contains(event.relatedTarget as Node | null)) clearHover();
+    };
+    palette.onpointerleave = clearHover;
+    palette.onpointercancel = clearHover;
+  }
   const zoomControl = root.querySelector(".sheet-zoom");
   const toolbar = root.querySelector(".toolbar-meta");
   if (zoomControl && toolbar) toolbar.append(zoomControl);
@@ -113,7 +135,7 @@ export function bindScheduleExtras(root: HTMLElement, preferences: DisplayPrefer
   });
   root.querySelectorAll<HTMLButtonElement>("[data-highlight-person]").forEach(b=>b.onclick=()=>{
     root.querySelectorAll(".person-focused").forEach(el=>el.classList.remove("person-focused"));
-    const cells=[...root.querySelectorAll<HTMLElement>(".wb-matrix [data-drag-member]")].filter(el=>el.dataset.dragMember===b.dataset.highlightPerson).map(el=>el.closest("td")!);
+    const cells=personCells(b.dataset.highlightPerson!);
     cells.forEach(c=>c.classList.add("person-focused")); cells[0]?.scrollIntoView({block:"center",inline:"center",behavior:"smooth"});
   });
 }

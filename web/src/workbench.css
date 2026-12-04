@@ -606,6 +606,7 @@
 .schedule-palette [data-palette-notice] { font-size: 11px; line-height: 1.5; }
 .wb-main button.palette-person { display: grid; grid-template-columns: 11px 3ch minmax(0, 1fr); align-items: center; gap: 3px; width: 100%; min-height: 28px; padding: 3px; text-align: left; }
 .wb-main .palette-person strong { min-width: 0; overflow-wrap: anywhere; }
+.schedule-sheet .wb-matrix td.person-hovered { outline: 3px solid #2874b9; outline-offset: -3px; background-image: linear-gradient(#2874b924, #2874b924); }
 .palette-grip, .personnel-number { color: var(--muted); font-variant-numeric: tabular-nums; }
 .personnel-number { text-align: right; }
 #people-overview .wb-table th:first-child, #people-overview .personnel-number { width: 4.5em; text-align: center; }

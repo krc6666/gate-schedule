@@ -53,6 +53,13 @@ jobs:
           TMP: ${{ github.workspace }}/.tmp
       - run: dbus-run-session -- node --test web/tests/cloud.browser.test.mjs
         env:
+          GATE_TEST_PERSONNEL_NUMBERING_ONLY: '1'
+          GATE_TEST_PYTHON: python
+          GATE_TEST_BROWSER: /usr/bin/google-chrome
+          TEMP: ${{ github.workspace }}/.tmp
+          TMP: ${{ github.workspace }}/.tmp
+      - run: dbus-run-session -- node --test web/tests/cloud.browser.test.mjs
+        env:
           GATE_TEST_FLIGHT_TIMING_ONLY: '1'
           GATE_TEST_PYTHON: python
           GATE_TEST_BROWSER: /usr/bin/google-chrome

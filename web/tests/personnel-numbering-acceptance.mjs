@@ -27,11 +27,36 @@ export async function personnelNumberingAcceptance({state,command,evaluate,reloa
     return displayed;
   };
   const original=await verify();assert.equal(original.length,names.length);
+  // G01/G02/U02/V04: hover must identify every matching cell by member ID,
+  // including a shared cell, without selecting a person or changing data.
+  await command('A','edit-cell',{cellId:'c00',text:'张三 / 李四'},pid);
+  await command('A','edit-cell',{cellId:'c10',text:'张三'},pid);
+  await refresh();
+  const hover=async(name,expected)=>{
+    const member=(await current()).schedule.members.find(m=>m.name===name);
+    await evaluate(`document.querySelector('[data-palette-member="${member.id}"]').scrollIntoView({block:'center'})`);
+    const before=await state('A');
+    const scroll=await evaluate('[scrollX,scrollY,document.querySelector(".schedule-sheet").scrollLeft]');
+    const point=await evaluate(`(()=>{const r=document.querySelector('[data-palette-member="${member.id}"] strong').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.person-hovered')].map(e=>e.dataset.cellId).sort()"),expected.slice().sort(),name+'的承担格应完整高亮');
+    assert.deepEqual(await evaluate('[scrollX,scrollY,document.querySelector(".schedule-sheet").scrollLeft]'),scroll,'悬停不自动滚动');
+    assert.equal(await evaluate("document.querySelectorAll('.palette-person.selected').length"),0,'悬停不进入安排人员模式');
+    assert.deepEqual(await state('A'),before,'悬停不保存或修改班表');
+  };
+  await hover('张三',['c00','c10']);
+  await writeFile(join(directory,'personnel-hover.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  await hover('李四',['c00']);
+  await hover('周八',[]);
+  await hover('张三',['c00','c10']);
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:5,y:5});
+  assert.equal(await evaluate("document.querySelectorAll('.person-hovered').length"),0,'移开恢复原样');
   const select=async(value)=>{await evaluate(`(()=>{const e=document.querySelector('[data-palette-target]');e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}))})()`);};
   const p=await current(),task=p.schedule.tasks.find(t=>!p.draft.some(a=>a.taskId===t.id));assert.ok(task);
   await select(task.id);await until(()=>evaluate("!!document.querySelector('[data-candidate-status=available], [data-candidate-status=blocked]')"),'异步候选');
   const candidates=await evaluate("[...document.querySelectorAll('[data-palette-member]')].map(e=>[e.dataset.paletteMember,e.querySelector('[data-personnel-number]')?.dataset.personnelNumber])");
   for(const [id,number] of candidates)assert.equal(number,original.find(e=>e[0]===id)?.[1],'候选重排不串号');
+  await hover('张三',['c00','c10']);
   await select('');await verify();
   const id=original[3][0],target='td[data-cell-id="c01"]';
   await click(`[data-palette-member="${id}"]`);assert.equal(await evaluate(`document.querySelector('[data-palette-member="${id}"]').classList.contains('selected')`),true);
