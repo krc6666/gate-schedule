@@ -16,6 +16,8 @@ Owner真实云最新班表未读取；KE例为按所报航班/时段/岗位构�
 
 Owner随后授权“搞完之后commit推送”：支援修复及小按钮悬停一起提交，连同已提交的航班资质、准备确认沿独立公开源码历史同步快进；保留远端运行包/云兼容修复、原三份无关文档改动，不带本地旧历史或现场资料。既有远端完整CI补入三项后端与WASM专项，不触发发布。最终回执见本节后续记录及plan。
 
+推送后Actions47333517797在后端加载准备确认测试时失败：该新测试使用顶层兄弟导入test_balance_workflow，本机预检额外PYTHONPATH=tests掩盖了缺陷，干净CI按tests包运行无法加载。原远端日志保留.tmp/support-push/remote-backend-failure.txt，本机去掉额外路径后同样复现。修正为tests.test_balance_workflow并移除预检额外路径，按原125项命令复验后补推；排班产品代码不变，继续核对整条CI，不以导入修正代替完整通过。
+
 ---
 
 <a id="cell-controls-hover"></a>

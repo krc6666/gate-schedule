@@ -6,7 +6,7 @@ import unittest
 from gate_schedule.workbench import Workbench
 from gate_schedule.duty_roster import align_work_month, duty_statistics
 from gate_schedule.excel_io import import_complete_configuration
-from test_balance_workflow import small_configuration
+from tests.test_balance_workflow import small_configuration
 
 
 class PreparationConfirmationTests(unittest.TestCase):
