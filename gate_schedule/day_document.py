@@ -70,6 +70,7 @@ def imported_day_to_dict(day: ImportedDay) -> dict:
                 "requiredCountOverride": cell.required_count_override,
                 "fixedMemberNames": list(cell.fixed_member_names),
                 "effectiveRequiredCount": imported_required_count(day, cell),
+                **({'qualifiedMemberNames': list(cell.qualified_member_names)} if cell.qualified_member_names is not None else {}),
             }
             for cell in day.cells
         ],
@@ -79,6 +80,11 @@ def imported_day_to_dict(day: ImportedDay) -> dict:
         ],
     }
 
+
+
+def _cell_qualifications(item):
+    from .domain import validate_qualification_names
+    return validate_qualification_names(item['qualifiedMemberNames']) if 'qualifiedMemberNames' in item else None
 
 
 def imported_day_from_dict(data: dict) -> ImportedDay:
@@ -135,6 +141,7 @@ def imported_day_from_dict(data: dict) -> ImportedDay:
                 exclusive_same_flight_override=item.get("exclusiveSameFlightOverride"),
                 required_count_override=item.get("requiredCountOverride"),
                 fixed_member_names=tuple(item.get("fixedMemberNames", ())),
+                qualified_member_names=_cell_qualifications(item),
             )
             for item in data["cells"]
         ),

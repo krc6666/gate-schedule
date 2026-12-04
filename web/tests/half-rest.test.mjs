@@ -5,6 +5,13 @@ import {fileURLToPath} from 'node:url';
 
 const bundle=await build({entryPoints:[fileURLToPath(new URL('../src/half-rest.ts',import.meta.url))],bundle:true,write:false,format:'esm',target:'es2022'});
 const {halfRestSelector,workFlightSelector}=await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+
+test('准备窗口可直接展开核对半休，空名单明确显示无人',()=>{
+  const day={roster:['甲'],memberAvailability:[{memberName:'甲',participating:true,halfRest:null}],flights:[]};
+  const text=halfRestSelector(day,[{name:'甲',active:true}],undefined,true);
+  assert.match(text,/<details[^>]* open/);
+  assert.match(text,/data-half-rest-summary[^>]*>无半休人员/);
+});
 test('半休直接勾选航班，无上午/下午切换；旧方式要求重新勾选而不默认全选',()=>{
   const entry={memberName:'甲',participating:true,halfRest:'late-start',availableFrom:null,availableUntil:null};
   const day={roster:['甲'],memberAvailability:[entry],flights:[{id:'f',flightNo:'F1',windowStart:'10:00',windowEnd:'11:00'}]};

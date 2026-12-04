@@ -36,6 +36,7 @@ const commandEffects: Record<string, CommandEffect> = {
   "update-balance-settings": { saved: "balanceSettings" },
   "save-handoff-preferences": { saved: "handoffPreferences" },
   "save-role": { closeDialog: true },
+  "save-flight-qualification": { closeDialog: true },
   "save-roles": { closeDialog: true },
   "save-flight-template": { closeDialog: true },
   "create-flight-template": { closeDialog: true },

@@ -315,6 +315,26 @@ class Task:
     concurrent: bool = False
     exclusive_same_flight: bool = False
     exclusive_flight_ids: tuple[str, ...] = ()
+    qualified_member_ids: tuple[str, ...] | None = None
+
+
+def has_task_qualification(member: Member, task: Task) -> bool:
+    """Explicit flight-task lists replace the legacy role-wide qualification."""
+    return (member.id in task.qualified_member_ids if task.qualified_member_ids is not None
+            else has_role_qualification(member, task.role_id))
+
+
+def validate_qualification_names(value):
+    if (not isinstance(value, (list, tuple)) or any(not isinstance(n, str) or not n or n != n.strip() for n in value)
+            or len(value) != len(set(value))):
+        raise ValueError('航班岗位资质名单须为不重复的有效人员列表')
+    return tuple(value)
+
+
+def imported_cell_qualifications(day, cell):
+    if cell.qualified_member_names is not None:
+        return cell.qualified_member_names
+    return tuple(c.member_name for c in day.member_configs if cell.role_name in c.eligible_role_names)
 
 
 @dataclass(frozen=True)
@@ -415,8 +435,11 @@ class ImportedCell:
     fixed_member_names: tuple[str, ...] = ()
     work_mode_override: str | None = None
     exclusive_same_flight_override: bool | None = None
+    qualified_member_names: tuple[str, ...] | None = None
 
     def __post_init__(self):
+        if self.qualified_member_names is not None:
+            validate_qualification_names(self.qualified_member_names)
         if self.work_mode_override is not None and self.work_mode_override not in WORK_MODES:
             raise ValueError(f"{self.flight_no} / {self.role_name} 的工作方式例外无效")
         if self.exclusive_same_flight_override is not None and type(self.exclusive_same_flight_override) is not bool:
@@ -738,7 +761,7 @@ def validate_support_settings(value):
 
 
 def support_configuration(enabled=False, library=()):
-    return validate_support_settings({'enabled': enabled, 'allowSameFlightHandoffs': True, 'roles': [
+    return validate_support_settings({'enabled': enabled, 'allowSameFlightHandoffs': False, 'roles': [
         {'flightNo': flight['flightNo'], 'roleName': role['roleName']}
         for flight in library for role in flight.get('roles', ())
         if role.get('supportRole', False) and role['roleName'] in flight.get('roleNames', ())]})
@@ -1184,7 +1207,8 @@ def member_available(member: Member) -> bool:
 def scarce_role_groups(scenario: Scenario) -> tuple[tuple[str, ...], ...]:
     """Relatively scarce demanded roles, fewest attending qualified people first."""
     roles = {task.role_id for task in scenario.tasks if task.required_count > 0 and task_flight_ids(task)}
-    counts = {role: sum(member_available(member) and has_role_qualification(member, role)
+    counts = {role: sum(member_available(member) and any(has_task_qualification(member, task)
+                        for task in scenario.tasks if task.role_id == role and task_flight_ids(task))
                         for member in scenario.members) for role in roles}
     broadest = max(counts.values(), default=0)
     return tuple(tuple(sorted(role for role in roles if counts[role] == count))
@@ -2169,7 +2193,7 @@ def continuation_chain_notices(scenario, assignments):
                 path=max(choices,key=lambda p:sum(member_id in by_task.get(t.id,()) for t in p))
                 target=next(t for t in path if member_id not in by_task.get(t.id,()))
                 member=members.get(member_id)
-                if member and not has_role_qualification(member,target.role_id):
+                if member and not has_task_qualification(member,target):
                     reason=f'{target.role_id} 缺少资格'
                 elif target.locked_member_ids and member_id not in target.locked_member_ids:
                     reason=f'{target.role_id} 已固定其他人员'
@@ -2415,7 +2439,7 @@ def flexible_release_pair(scenario, first, second):
 
 def eligible_task_member(scenario, member, task):
     rotation = next((r for r in scenario.rotations if r.task_id == task.id), None)
-    return (member_available(member) and has_role_qualification(member, task.role_id)
+    return (member_available(member) and has_task_qualification(member, task)
             and half_rest_period_violation(member, task, scenario) is None
             and member.available_from <= task.start
             and (member.available_until is None or member.available_until >= task.end)

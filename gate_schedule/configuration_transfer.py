@@ -201,6 +201,7 @@ def _apply_configuration(state, payload):
     if "flightLibrary" in data:
         previous_templates = {f["flightNo"]: f for f in state["flightLibrary"]}
         state["flightLibrary"] = deepcopy(data["flightLibrary"])
+        identity_map = {identity: by_name[name]['id'] for name, identity in data.get('peopleIds', {}).items()}
         for flight in state["flightLibrary"]:
             previous = previous_templates.get(flight['flightNo'], {})
             if 'previousFlightNos' not in flight and 'previousFlightNos' in previous:
@@ -210,6 +211,10 @@ def _apply_configuration(state, payload):
             previous_roles = {role['roleName']: role for role in previous_templates.get(flight['flightNo'], {}).get('roles', [])}
             for role in flight.get('roles', []):
                 previous = previous_roles.get(role['roleName'], {})
+                if 'qualifiedMemberIds' in role:
+                    role['qualifiedMemberIds'] = [identity_map.get(i, i) for i in role['qualifiedMemberIds']]
+                elif 'qualifiedMemberIds' in previous:
+                    role['qualifiedMemberIds'] = deepcopy(previous['qualifiedMemberIds'])
                 if 'exclusiveSameFlight' not in role and 'exclusiveSameFlight' in previous:
                     role['exclusiveSameFlight'] = previous['exclusiveSameFlight']
                 if 'supportRole' not in role and 'supportRole' in previous:
@@ -224,6 +229,17 @@ def _apply_configuration(state, payload):
     # alternative schedules.
     from .workspace_workflow import plan_for_date
     existing = plan_for_date(state, day['serviceDate'])
+    from .flight_configuration import apply_day_qualifications
+    default_day = deepcopy(day)
+    apply_day_qualifications(state, default_day)
+    default_cells = {(c['flightNo'], c['roleName']): c for c in default_day['cells']}
+    previous_cells = {(c['flightNo'], c['roleName']): c for c in existing['day']['cells']} if existing else {}
+    for cell in day['cells']:
+        key = cell['flightNo'], cell['roleName']
+        previous = previous_cells.get(key, {})
+        source = previous if 'qualifiedMemberNames' in previous else default_cells[key]
+        if 'qualifiedMemberNames' not in cell and 'qualifiedMemberNames' in source:
+            cell['qualifiedMemberNames'] = deepcopy(source['qualifiedMemberNames'])
     if day.get('workRulesOverride') and existing and existing['day'].get('workRulesOverride'):
         previous = existing['day'].get('workRules') or {}
         if 'compactWorkEnabled' in previous:
@@ -375,18 +391,31 @@ def prepare_export(state, plan_id=None, service_date=None):
             if len(cell["internalNames"]) < 2:
                 cell["semantics"] = "external" if cell["externalLabels"] else "single" if cell["internalNames"] else "empty"
         cell["fixedMemberNames"] = [n for n in cell.get("fixedMemberNames", []) if n in live_names]
+        if 'qualifiedMemberNames' in cell:
+            cell['qualifiedMemberNames'] = [n for n in cell['qualifiedMemberNames'] if n in live_names]
     for entry in day["extraOccupancies"]:
         entry["memberNames"] = [n for n in entry["memberNames"] if n in live_names]
     day["extraOccupancies"] = [entry for entry in day["extraOccupancies"] if entry["memberNames"]]
     for entry in day["remarks"]:
         entry["people"] = [n for n in entry.get("people", []) if n in live_names]
     templates = {f['flightNo']: f for f in state['flightLibrary']}
+    for cell in day['cells']:
+        template = templates.get(cell['flightNo'], {})
+        rule = next((r for r in template.get('roles', []) if r['roleName'] == cell['roleName']), {})
+        if 'qualifiedMemberIds' in rule and 'qualifiedMemberNames' not in cell:
+            # Preserve an older day's legacy snapshot when the maintained template
+            # has since acquired an independent list.
+            cell['qualifiedMemberNames'] = [m['memberName'] for m in saved_day['memberConfigs']
+                                             if cell['roleName'] in m['eligibleRoleNames'] and m['memberName'] in live_names]
     for flight in day["flights"]:
         for role in day["roleNames"]:
             if not any(c["flightId"] == flight["id"] and c["roleName"] == role for c in day["cells"]):
                 template = templates.get(flight['flightNo'], {})
                 template_role = next((item for item in template.get('roles', []) if item['roleName'] == role), {})
                 day["cells"].append({"id": str(uuid4()), "flightId": flight["id"], "flightNo": flight["flightNo"], "roleName": role, "rawValue": "", "internalNames": [], "externalLabels": [], "semantics": "empty", "fixedMemberNames": [], "requiredCountOverride": template_required_count(template, role), "workStart": None, "workEnd": None, "exclusiveSameFlightOverride": template_role.get('exclusiveSameFlight', False), "workModeOverride": template_role.get('workModeOverride')})
+                if 'qualifiedMemberIds' in template_role:
+                    selected = set(template_role['qualifiedMemberIds'])
+                    day['cells'][-1]['qualifiedMemberNames'] = [p['name'] for p in state['people'] if p['id'] in selected and not p.get('deleted')]
     day["transitionMinutes"] = config["transitionMinutes"]
     saved_roles = {r["roleName"]: role_configuration(r) for r in saved_day["roleConfigs"]}
     for name, role in saved_roles.items():

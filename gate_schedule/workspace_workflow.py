@@ -24,7 +24,7 @@ def carry_flights(day, source, state, flight_numbers):
     # its existing data only for this new day, without changing the catalog.
     inherited = {'plans': {'source': {'day': source}}, 'weeklyFlightPresets': {}}
     seed_library(inherited)
-    catalog = {'configuration': state['configuration'],
+    catalog = {'configuration': state['configuration'], 'people': state['people'],
                'flightLibrary': deepcopy(state['flightLibrary'])}
     known = {f['flightNo'] for f in catalog['flightLibrary']}
     catalog['flightLibrary'].extend(f for f in inherited['flightLibrary'] if f['flightNo'] not in known)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from .domain import Assignment, Scenario, ValidationIssue, has_role_qualification, task_pair_conflict, member_flight_participation, task_flight_ids, flight_balance_members
+from .domain import Assignment, Scenario, ValidationIssue, has_task_qualification, task_pair_conflict, member_flight_participation, task_flight_ids, flight_balance_members
 from .domain import MEMBER_STATUSES, member_available, HALF_REST_MODES, half_rest_period_violation, validate_priority_flight_roles, validate_coverage_priorities
 from .domain import validate_coverage_role_order, coverage_order_weights, coverage_signature, task_coverage_priority
 from .domain import flexible_baggage_task, baggage_pool_window
@@ -106,6 +106,12 @@ def validate_scenario(scenario: Scenario) -> list[ValidationIssue]:
     for rotation in scenario.rotations:
         rotations_by_task[rotation.task_id].append(rotation)
     for task in scenario.tasks:
+        if task.qualified_member_ids is not None:
+            from .domain import validate_qualification_names
+            try:
+                validate_qualification_names(task.qualified_member_ids)
+            except ValueError as error:
+                issues.append(ValidationIssue('invalid_task_qualifications', str(error), task.id))
         if task.timing_mode not in ("exact", "phase") or type(task.concurrent) is not bool or type(task.exclusive_same_flight) is not bool or (task.timing_mode == "phase" and (task.flight_id is None or scenario.release_policy != "task")):
             issues.append(ValidationIssue("invalid_task_mode", f"任务 {task.id} 的环节或兼任性质无效", task.id))
         envelope = flights.get(task.flight_id)
@@ -206,7 +212,7 @@ def _validate_schedule_rules(scenario: Scenario, assignments: tuple[Assignment, 
         assignments_by_member[member.id].append(task.id)
         if assignments_by_task[task.id].count(member.id) > 1:
             issues.append(ValidationIssue("duplicate_assignment", f"人员 {member.id} 被重复分配到任务 {task.id}", task.id, member.id))
-        if not has_role_qualification(member, task.role_id):
+        if not has_task_qualification(member, task):
             issues.append(ValidationIssue("ineligible", f"人员 {member.id} 不具备岗位 {task.role_id} 资格", task.id, member.id))
         rotation = rotations_by_task.get(task.id)
         if rotation is not None and member.id not in rotation.candidate_member_ids:

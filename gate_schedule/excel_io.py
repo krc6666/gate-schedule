@@ -512,7 +512,8 @@ def import_day(content: bytes, service_date: str, previous_day: ImportedDay | No
                 replace(config, eligible_role_names=tuple(role for role in config.eligible_role_names if role in day.role_names))
                 for config in previous_day.member_configs if config.member_name in current_names
             ))
-    return _read_flight_dedication(workbook, _read_relative_times(workbook, _read_work_modes(workbook, day)))
+    from .flight_qualifications_excel import read_day_qualifications
+    return read_day_qualifications(workbook, _read_flight_dedication(workbook, _read_relative_times(workbook, _read_work_modes(workbook, day))))
 
 
 def update_imported_day(
@@ -554,6 +555,7 @@ def update_imported_day(
                 exclusive_same_flight_override=update.get("exclusiveSameFlightOverride", current.exclusive_same_flight_override),
                 required_count_override=update.get("requiredCountOverride", current.required_count_override),
                 fixed_member_names=tuple(update["fixedMemberNames"] or ()) if "fixedMemberNames" in update else current.fixed_member_names,
+                qualified_member_names=tuple(update["qualifiedMemberNames"]) if update.get("qualifiedMemberNames") is not None else current.qualified_member_names,
             )
         )
     if role_configs is None:
@@ -829,7 +831,7 @@ def _read_relative_times(book, day):
                 parse_minutes(value)
     version = rows('任务规则版本', ['项目', '启用'])
     version_map = {name: value for name, value in version}
-    allowed_versions = {'专岗跨航班保护', '严格岗位时段', '流程顺延'}
+    allowed_versions = {'专岗跨航班保护', '严格岗位时段', '流程顺延', '航班岗位资质'}
     if (len(version_map) != len(version) or set(version_map) - allowed_versions
             or version_map.get('专岗跨航班保护') not in {'是', '否'}
             or ('严格岗位时段' in version_map and version_map['严格岗位时段'] not in {'是', '否'})):
@@ -982,6 +984,8 @@ def export_imported_day(day: ImportedDay) -> bytes:
             item.alignment = Alignment(vertical="center", wrap_text=True)
     _write_work_modes(workbook, day)
     _write_relative_times(workbook, day)
+    from .flight_qualifications_excel import write_day_qualifications
+    write_day_qualifications(workbook, day)
     result = BytesIO()
     workbook.save(result)
     return result.getvalue()
@@ -1266,6 +1270,10 @@ def validate_complete_configuration(data):
         ) or len(set(identities.values())) != len(identities):
             raise ValueError("人员身份必须使用名单中的姓名和不重复的非空人员ID")
         result["peopleIds"] = deepcopy(identities)
+    for flight in result.get('flightLibrary', []):
+        for role in flight.get('roles', []):
+            if 'qualifiedMemberIds' in role and set(role['qualifiedMemberIds']) - set(result.get('peopleIds', {}).values()):
+                raise ValueError('航班岗位资质引用未知人员身份，请保留人员身份表')
     if "balanceSettings" in data:
         result["balanceSettings"] = validate_balance_settings(
             data["balanceSettings"], day.role_names,
@@ -1359,7 +1367,7 @@ def export_complete_configuration(data, *, history_schedules=None):
         ["新增岗位或航班", "岗位在岗位资质增加一行；人数、工作环节及专人专岗分别在航班模板的模板岗位表维护。新航班岗位的专人专岗默认否；资格、出勤和跨班时间仍独立检查。"],
         ["同航班专岗专人", "模板岗位表按航班号与岗位填同航班专人专岗，是表示不能兼做本航班其他岗位；连续重叠组航班数量不超过专岗支援阈值时须保障到原航班结束，超过时允许合法跨班接续。否按本人工作完成或有人接替后释放。当天差异在当天航班岗位专人专岗表维护，缺行沿用当天旧岗位默认。旧模板缺列按旧岗位开关迁移一次，不能据旧文件还原此前未保存的航班差异。岗位性质的旧开关仅用于兼容旧资料。"],
         ["时段与出勤", "普通岗位可相对航班表头保障开始设置起止偏移分钟；未设时段按完整航班保障窗口占用，不推测提前结束。日常出勤勾选参加，到离岗可作特殊限制。大件继续按专用保障窗口与轮换安排。旧正式历史沿自身快照保留。"],
-        ["跨航班衔接", "跨航班同人须满足上一岗位结束加走动预留不晚于下一岗位开始。首选、备选顺序保留，时间不可行则尝试可行备选，无人可接时留缺岗；同航班沿现有工作环节与兼任规则。连续重叠组航班数量超过专岗支援阈值时，解除专岗额外跨班保护，但每架航班至少留一名专岗人员不参与同组其他航班，其余可合法支援（同组内原航班结束后的接续也计入，独立组不计）；未超过仍保障到原航班结束。同航班专岗、支援模式中支援岗的跨班限制、资格、出勤、分人/禁止及固定占用仍检查。"],
+        ["跨航班衔接", "跨航班同人须满足上一岗位结束加走动预留不晚于下一岗位开始。首选、备选顺序保留，时间不可行则尝试可行备选，无人可接时留缺岗；同航班沿现有工作环节与兼任规则。连续重叠组航班数量超过专岗支援阈值时，解除专岗额外跨班保护，但每架航班至少留一名专岗人员不参与同组其他航班，其余可合法支援（同组内原航班结束后的接续也计入，独立组不计）；未超过仍保障到原航班结束。同航班专岗、支援模式中支援岗人员整组只能承担一项（同航班也不能兼任）的限制、资格、出勤、分人/禁止及固定占用仍检查。"],
         ["固定与原文", "固定人员只有明确填写才锁定。岗位原文只保留旧名单/外援和已确认斜杠含义，不等同于新排班或资质。备注需核对，0910不猜占用。"],
         ["配置迁移", "导出使用最新长期人数、性质、资质、轮换、走动与航班模板，同时包含当天航班和例外。人员状态、岗位接续偏好、界面偏好均在可见表中；换设备导入此文件即可保留。全部日期的航班、当前班表与正式历史随本文件迁移，在历史页查看。"],
         ["排班平衡维护", "排班平衡表维护当天航班数最大差距（空白表示关闭）和重点轮换启用；新版重点在航班重点岗位表逐行填写航班号和岗位，空表清空。重点次数修正按月份、人员ID、航班号和岗位维护增减；可填负整数，有效次数最低为0。旧修正航班号空白时保留待归属，不猜测分配；核对后补填航班号。排班平衡、航班重点岗位、重点次数修正三表与范围版本一起保留。旧文件缺航班范围时保留本机新选择、空库不勾选；旧岗位名单仅兼容保留，不再作为新版重点。姓名只供核对，不授予资质。"],
@@ -1607,6 +1615,8 @@ def export_complete_configuration(data, *, history_schedules=None):
     if '模板岗位' in book.sheetnames:
         for column in ('E', 'F'):
             book['模板岗位'].column_dimensions[column].hidden = True
+    from .flight_qualifications_excel import write_flight_qualifications
+    write_flight_qualifications(book, data)
     result = BytesIO()
     book.save(result)
     book.close()
@@ -2028,6 +2038,8 @@ def import_complete_configuration(content):
             data["history"] = imported_history
         from .work_rules_excel import read_work_rules
         read_work_rules(book,data)
+        from .flight_qualifications_excel import read_flight_qualifications
+        read_flight_qualifications(book, guide, data, rows)
         result = validate_complete_configuration(data)
         if group_transfer is not None:
             result['groupTransfer'] = group_transfer

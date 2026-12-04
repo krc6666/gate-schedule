@@ -104,7 +104,8 @@ def plan_scenario(plan):
         dedicated_support_retention=plan.get('dedicatedSupportRetention', False),
         dedicated_overlap_protection=plan.get('dedicatedOverlapProtection', False),
         members=tuple(replace(m, id=identities.get(m.name, m.id), team_leader=identities.get(m.name, m.id) in plan.get("teamLeaderIds", []), status=plan.get("personnelStates", {}).get(identities.get(m.name, m.id), "正常")) for m in scenario.members),
-        tasks=tuple(replace(t, locked_member_ids=tuple(identities.get(n, n) for n in t.locked_member_ids)) for t in scenario.tasks),
+        tasks=tuple(replace(t, locked_member_ids=tuple(identities.get(n, n) for n in t.locked_member_ids),
+                            qualified_member_ids=tuple(identities.get(n, n) for n in t.qualified_member_ids) if t.qualified_member_ids is not None else None) for t in scenario.tasks),
         rotations=tuple(replace(r, candidate_member_ids=tuple(identities.get(n, n) for n in r.candidate_member_ids)) for r in scenario.rotations),
         flight_count_gap=plan.get("balanceSettings", default_balance_settings())["flightCountGap"],
         priority_role_ids=tuple(plan.get("balanceSettings", default_balance_settings())["priorityRoleNames"])
@@ -179,8 +180,9 @@ def sync_roster(plan, people, refresh):
             if any(p["id"] == plan.get("memberIds", {}).get(entry["memberName"]) and personnel_status(p) != "正常" for p in people):
                 entry["participating"] = False
         for cell in day["cells"]:
-            for key in ("internalNames", "fixedMemberNames"):
-                cell[key] = [renamed(n) for n in cell.get(key, [])]
+            for key in ("internalNames", "fixedMemberNames", "qualifiedMemberNames"):
+                if key in cell:
+                    cell[key] = [renamed(n) for n in cell[key]]
         for entry in day.get("extraOccupancies", []):
             entry["memberNames"] = [renamed(n) for n in entry["memberNames"]]
         for entry in day.get("remarks", []):
@@ -211,6 +213,11 @@ def validate_document(state, *, validate_undo=True, review_archive=None):
     seed_library(state)
     validate_library(state["flightLibrary"])
     with_role_membership(state)
+    known_people = {p['id'] for p in state['people']}
+    for flight in state['flightLibrary']:
+        for role in flight.get('roles', []):
+            if set(role.get('qualifiedMemberIds', [])) - known_people:
+                raise WorkspaceError('航班岗位资质引用未知人员，原资料保留')
     _with_preferences(state)
     validate_daily_role_limits(state.get('dailyRoleLimits', []), [r['roleName'] for r in state['configuration']['roleConfigs']])
     validate_handoff_preferences(state["handoffPreferences"], [r["roleName"] for r in state["configuration"]["roleConfigs"]])

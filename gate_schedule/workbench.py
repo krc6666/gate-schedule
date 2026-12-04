@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
-from .domain import Personnel, format_minutes, has_role_qualification, BaggageRotationSettings, ImportedRoleConfig, WORK_MODES, phase_role_config, phase_handoff_options, task_timing_label, prepare_regular_day
+from .domain import Personnel, format_minutes, has_task_qualification, BaggageRotationSettings, ImportedRoleConfig, WORK_MODES, phase_role_config, phase_handoff_options, task_timing_label, prepare_regular_day
 from .excel_io import import_day, export_formal_schedule
 from .day_document import imported_day_from_dict, imported_day_to_dict
 from .io import scenario_from_dict, scenario_to_dict, normalize_saved_scenario
@@ -26,7 +26,7 @@ from .domain import validate_handoff_preferences, default_handoff_preferences, v
 from .flight_configuration import save_template, fill_day, create_template, edit_template
 from .domain import default_balance_settings, validate_balance_settings, member_flight_participation
 from .priority_statistics import priority_statistics, priority_counts_before, formal_history, next_formal_revision, role_statistics
-from .duty_roster import duty_statistics, update_slot, export_roster, preview_roster, validate_roster_row
+from .duty_roster import duty_statistics, update_slot, export_roster, preview_roster, validate_roster_row, apply_preparation_changes
 from .domain import validate_duty_roster, normalize_duty_roster
 from .domain import default_team_leader_settings, validate_team_leader_settings, default_half_rest_settings, validate_half_rest_settings, HALF_REST_LABELS
 from .domain import PERSONNEL_STATUSES, personnel_states, validate_personnel_details
@@ -86,7 +86,7 @@ def schedule_data(scenario, assignments):
     return {
         "serviceDate": scenario.service_date,
         "flights": [{"id": f.id, "flightNo": f.flight_no, "windowStart": format_minutes(f.window_start), "windowEnd": format_minutes(f.window_end)} for f in flights_by_start(scenario.flights)],
-        "tasks": [{"id": t.id, "flightId": t.flight_id, "roleId": t.role_id, "start": format_minutes(t.start), "end": format_minutes(t.end), "timingMode": t.timing_mode, "timingLabel": task_timing_label(t, scenario), "concurrent": t.concurrent, "exclusiveSameFlight": t.exclusive_same_flight, "requiredCount": t.required_count, "lockedMemberIds": list(t.locked_member_ids), "qualifiedMemberIds": [m.id for m in scenario.members if has_role_qualification(m, t.role_id)]} for t in scenario.tasks],
+        "tasks": [{"id": t.id, "flightId": t.flight_id, "roleId": t.role_id, "start": format_minutes(t.start), "end": format_minutes(t.end), "timingMode": t.timing_mode, "timingLabel": task_timing_label(t, scenario), "concurrent": t.concurrent, "exclusiveSameFlight": t.exclusive_same_flight, "requiredCount": t.required_count, "lockedMemberIds": list(t.locked_member_ids), "qualifiedMemberIds": [m.id for m in scenario.members if has_task_qualification(m, t)]} for t in scenario.tasks],
         "members": [{"id": m.id, "name": m.name, "status": m.status, "teamLeader": m.team_leader, "halfRest": m.half_rest,
                      **({'workFlightNos': list(m.work_flight_nos)} if m.work_flight_nos is not None else {})} for m in scenario.members],
         "assignments": _assignment_data(assignments),
@@ -310,6 +310,11 @@ class Workbench:
 
     def _save_day_input(self, state, plan, payload):
         day = deepcopy(payload["day"])
+        previous_cells = {c['id']: c for c in plan['day']['cells']}
+        for cell in day['cells']:
+            previous = previous_cells.get(cell['id'], {})
+            if 'qualifiedMemberNames' in previous:
+                cell.setdefault('qualifiedMemberNames', deepcopy(previous['qualifiedMemberNames']))
         if day.get('workRulesOverride') and plan['day'].get('workRulesOverride'):
             previous = plan['day'].get('workRules') or {}
             if 'compactWorkEnabled' in previous:
@@ -433,6 +438,16 @@ class Workbench:
                 issues = [m for m in validate_roster_row(state, row) if not m.endswith('待安排')]
                 if issues: raise WorkspaceError('；'.join(issues))
             state['dutyRoster'] = candidate
+        elif action == 'save-flight-qualification':
+            from .domain import validate_qualification_names
+            flight = next((f for f in state['flightLibrary'] if f['flightNo'] == payload.get('flightNo')), None)
+            name = payload.get('roleName')
+            if flight is None or name not in flight['roleNames']:
+                raise WorkspaceError('请选择有效的航班岗位，原配置未改变')
+            selected = validate_qualification_names(payload.get('qualifiedMemberIds'))
+            if set(selected) - {p['id'] for p in state['people'] if not p.get('deleted')}:
+                raise WorkspaceError('资质人员选择无效，原配置未改变')
+            next(r for r in flight['roles'] if r['roleName'] == name)['qualifiedMemberIds'] = list(selected)
         elif action == "save-flight-template":
             save_template(state, payload)
         elif action == 'create-flight-template':
@@ -541,6 +556,9 @@ class Workbench:
             for flight in state["flightLibrary"]:
                 if flight["flightNo"] in targets:
                     flight["roles"] = deepcopy(source.get("roles", []))
+                    from .flight_configuration import template_qualification_ids
+                    for role in flight['roles']:
+                        role['qualifiedMemberIds'] = list(template_qualification_ids(state, source, role['roleName']))
                     flight["roleNames"] = deepcopy(source["roleNames"])
         elif action == "save-person":
             name = str(payload.get("name", "")).strip()
@@ -583,6 +601,10 @@ class Workbench:
             if person is None:
                 raise WorkspaceError("人员不存在或已删除，原数据未改变")
             person.update(deleted=True, active=False, eligibleRoleNames=[], teamLeader=False)
+            for flight in state['flightLibrary']:
+                for role in flight.get('roles', []):
+                    if 'qualifiedMemberIds' in role:
+                        role['qualifiedMemberIds'] = [i for i in role['qualifiedMemberIds'] if i != person['id']]
             for key in ('dutyMemberIds', 'standbyMemberIds'):
                 state['dutyRoster'][key] = [i for i in state['dutyRoster'][key] if i != person['id']]
             state["balanceSettings"]["priorityAdjustments"] = [a for a in state["balanceSettings"]["priorityAdjustments"] if a["memberId"] != person["id"]]
@@ -607,6 +629,8 @@ class Workbench:
             if 'exclusiveSameFlight' in payload:
                 role.update(single_switch_role_settings(role))
             if "qualifiedMemberIds" in payload:
+                if any('qualifiedMemberIds' in r for f in state['flightLibrary'] for r in f.get('roles', [])):
+                    raise WorkspaceError('资质已按航班岗位独立维护，请刷新页面后在对应航班岗位选择；原配置未改变')
                 selected = payload["qualifiedMemberIds"]
                 if not isinstance(selected, list) or any(not isinstance(i, str) for i in selected) or len(selected) != len(set(selected)) or set(selected) - {p["id"] for p in state["people"]}:
                     raise WorkspaceError("资质人员选择无效，原配置未改变")
@@ -699,6 +723,8 @@ class Workbench:
             self._save_day_input(state, plan, payload)
         elif action == "refresh-people":
             sync_roster(plan, state["people"], refresh=True)
+            from .flight_configuration import apply_day_qualifications
+            apply_day_qualifications(state, plan['day'])
             apply_personnel_policy(plan, state)
             plan["inputRevision"] += 1
             plan["draft"], plan["preview"] = [], None
@@ -727,6 +753,8 @@ class Workbench:
             plan["balanceSettings"] = deepcopy(state["balanceSettings"])
             apply_personnel_policy(plan, state)
             sync_roster(plan, state["people"], refresh=True)
+            from .flight_configuration import apply_day_qualifications
+            apply_day_qualifications(state, day)
             plan["inputRevision"] += 1
             plan["draft"], plan["preview"] = [], None
             plan["message"] = "已载入基础岗位、资质及规则；当前班表重置，正式结果保留"
@@ -800,6 +828,8 @@ class Workbench:
                     or self._personnel_policy_changed(plan, state)):
                 prepare_replacement(plan, day, state)
                 plan.update(rotation)
+            if 'dutyChanges' in payload:
+                apply_preparation_changes(state, day['serviceDate'], payload['dutyChanges'])
             self._solve(plan, state, control)
         elif action == "cancel-preview":
             raise WorkspaceError('已移除取消生成预览；每天只保留当前班表')
@@ -820,6 +850,8 @@ class Workbench:
             imported_day_from_dict(day)
             rotation = _plan_rotation(payload, plan)
             self._adopt(plan, next_formal_revision(state), state)
+            if 'dutyChanges' in payload:
+                apply_preparation_changes(state, day['serviceDate'], payload['dutyChanges'])
             existing = plan_for_date(state, day['serviceDate'])
             next_id = existing['id'] if existing else str(uuid4())
             next_plan = {"id": next_id, "day": day, "inputRevision": 0, "draft": [], "adopted": None, **rotation, "memberIds": deepcopy(plan["memberIds"]), "preview": None, "message": "已归档原班表并创建下一班班表，请确认航班、岗位设置和当天出勤"}
@@ -1262,8 +1294,14 @@ class Workbench:
             return None
         return {'scenario': scenario_to_dict(scenario), 'assignments': plan['draft']}
 
-    def duty_statistics(self, month=None):
-        return duty_statistics(self._load(), month)
+    def duty_statistics(self, month=None, *, service_date=None):
+        state = self._load()
+        if service_date is not None:
+            # Preview the same alignment as _solve, on a private state only.
+            from .duty_roster import align_work_month
+            align_work_month(state, service_date)
+            month = service_date[:7]
+        return duty_statistics(state, month)
 
     def export_duty_roster(self, month):
         return export_roster(self._load(), month)

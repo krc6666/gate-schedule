@@ -6,7 +6,7 @@ from .priority_statistics import record_date
 def _remap_members(value, identities, field=None):
     if field in {'memberId', 'dutyMemberId'}:
         return identities.get(value, value)
-    if field in {'lockedMemberIds', 'candidateMemberIds', 'teamLeaderIds', 'dutyMemberIds', 'standbyMemberIds'}:
+    if field in {'qualifiedMemberIds', 'lockedMemberIds', 'candidateMemberIds', 'teamLeaderIds', 'dutyMemberIds', 'standbyMemberIds'}:
         return [identities.get(v, v) for v in value]
     if field == 'memberIds':
         return {name: identities.get(identity, identity) for name, identity in value.items()}

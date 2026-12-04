@@ -23,8 +23,11 @@ def validate_library(library):
         if not isinstance(roles, list) or len(roles) != len({r["roleName"] for r in roles}):
             raise ValueError("模板岗位重复或无效")
         for role in roles:
-            if set(role) - {"roleName", "requiredCount", "workModeOverride", "workStart", "workEnd", "exclusiveSameFlight", "supportRole"}:
+            if set(role) - {"roleName", "requiredCount", "workModeOverride", "workStart", "workEnd", "exclusiveSameFlight", "supportRole", "qualifiedMemberIds"}:
                 raise ValueError("模板岗位字段无效")
+            if 'qualifiedMemberIds' in role:
+                from .domain import validate_qualification_names
+                validate_qualification_names(role['qualifiedMemberIds'])
             if not isinstance(role["roleName"], str) or not role["roleName"].strip():
                 raise ValueError("模板岗位名称不能为空")
             count = role.get("requiredCount")
@@ -104,6 +107,8 @@ def save_template(state, payload):
             template['roles'].append(role)
             supplied_roles[name] = role
     for name, role in supplied_roles.items():
+        if 'qualifiedMemberIds' in previous_roles.get(name, {}):
+            role.setdefault('qualifiedMemberIds', deepcopy(previous_roles[name]['qualifiedMemberIds']))
         role.setdefault('exclusiveSameFlight', previous_roles.get(name, {}).get('exclusiveSameFlight', False))
         if 'supportRole' in previous_roles.get(name, {}):
             role.setdefault('supportRole', previous_roles[name]['supportRole'])
@@ -211,3 +216,29 @@ def fill_day(state, day, flight_numbers):
                                  "rawValue": "", "internalNames": [], "externalLabels": [], "semantics": "empty", "fixedMemberNames": [],
                                  "requiredCountOverride": template_required_count(template, role_name), "workModeOverride": rule.get("workModeOverride") if role_name in template["roleNames"] else None, "workStart": rule.get("workStart") if role_name in template["roleNames"] else None, "workEnd": rule.get("workEnd") if role_name in template["roleNames"] else None,
                                  "exclusiveSameFlightOverride": rule.get("exclusiveSameFlight", False) if role_name in template["roleNames"] else False})
+    apply_day_qualifications(state, day)
+
+
+def template_qualification_ids(state, flight, role_name):
+    role = next((r for r in flight.get('roles', []) if r['roleName'] == role_name), {})
+    return role.get('qualifiedMemberIds', [p['id'] for p in state['people']
+                                         if not p.get('deleted') and role_name in p['eligibleRoleNames']])
+
+
+def apply_day_qualifications(state, day):
+    """Explicit refresh takes a name snapshot; saved/formal days stay untouched."""
+    templates = {f['flightNo']: f for f in state['flightLibrary']}
+    if not any('qualifiedMemberIds' in r for f in templates.values() for r in f.get('roles', [])):
+        for cell in day['cells']:
+            if cell['flightNo'] in templates:
+                cell.pop('qualifiedMemberNames', None)
+        return
+    names = {p['id']: p['name'] for p in state['people'] if not p.get('deleted')}
+    for cell in day['cells']:
+        template = templates.get(cell['flightNo'])
+        if template is not None:
+            rule = next((r for r in template.get('roles', []) if r['roleName'] == cell['roleName']), {})
+            if 'qualifiedMemberIds' in rule:
+                cell['qualifiedMemberNames'] = [names[i] for i in rule['qualifiedMemberIds'] if i in names]
+            else:
+                cell.pop('qualifiedMemberNames', None)

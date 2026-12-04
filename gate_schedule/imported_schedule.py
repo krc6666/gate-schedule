@@ -19,6 +19,9 @@ def imported_day_to_scenario(day: ImportedDay, baggage_interval_minutes: int = 6
         flights = tuple(replace(f, window_start=flow_flight_window(f)[0], window_end=flow_flight_window(f)[1]) for f in flights)
     flights_by_no = {flight.flight_no: flight for flight in flights}
     config_by_member = {item.member_name: item for item in day.member_configs}
+    for cell in day.cells:
+        if cell.qualified_member_names is not None and set(cell.qualified_member_names) - set(config_by_member):
+            issues.append(ValidationIssue('unknown_qualification_member', f'{cell.flight_no} / {cell.role_name} 资质名单含未知人员，请核对人员资料', cell.id))
     availability_by_member = {item.member_name: item for item in day.member_availability}
     required_member_names = {
         name for cell in day.cells
@@ -210,6 +213,22 @@ def imported_day_to_scenario(day: ImportedDay, baggage_interval_minutes: int = 6
         dedicated_flight_protection=day.dedicated_flight_protection,
         strict_task_intervals=day.strict_task_intervals,
     )
+    # Task identity and covered flights are authoritative, including shared baggage.
+    from dataclasses import replace
+    from .domain import imported_cell_qualifications, task_flight_ids
+    compiled = []
+    for task in scenario.tasks:
+        cells = [c for c in day.cells if c.role_name == task.role_id and c.flight_id in task_flight_ids(task)]
+        if any(c.qualified_member_names is not None for c in cells):
+            selected = set(imported_cell_qualifications(day, cells[0]))
+            for cell in cells[1:]:
+                selected.intersection_update(imported_cell_qualifications(day, cell))
+            task = replace(task, qualified_member_ids=tuple(sorted(selected)))
+        compiled.append(task)
+    compiled_by_id = {t.id: t for t in compiled}
+    scenario = replace(scenario, tasks=tuple(compiled), rotations=tuple(
+        replace(r, candidate_member_ids=tuple(n for n in compiled_by_id[r.task_id].qualified_member_ids if n in {m.id for m in scenario.members}))
+        if compiled_by_id[r.task_id].qualified_member_ids is not None else r for r in scenario.rotations))
     # 与 JSON 读取和恢复共用衔接拆段，确保求解和保存使用相同任务身份。
     scenario = scenario_from_dict(scenario_to_dict(scenario))
     issues.extend(validate_scenario(scenario))

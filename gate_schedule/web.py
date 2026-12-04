@@ -48,6 +48,7 @@ class ImportedCellInput(BaseModel):
     exclusiveSameFlightOverride: StrictBool | None = None
     requiredCountOverride: StrictInt | None = Field(default=None, ge=0)
     fixedMemberNames: list[StrictStr] | None = None
+    qualifiedMemberNames: list[StrictStr] | None = None
 
 
 class ImportedRoleConfigInput(BaseModel):

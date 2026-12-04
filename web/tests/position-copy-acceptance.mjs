@@ -30,10 +30,11 @@ export async function positionCopyAcceptance({command,state,evaluate,reload,call
   assert.deepEqual(await evaluate('[document.querySelector("#copy-source-flight").value,document.querySelector("#copy-target-flight").value]'),['CX937','NEW888'],'失败保留选择供重试');
   await evaluate('window.fetch=window.copyFetch');await saved(()=>click('#copy-flight-roles'));
   let after=await state('A'),copied=after.flightLibrary.find(f=>f.flightNo==='NEW888');
-  assert.deepEqual(copied.roleNames,source.roleNames);assert.deepEqual(copied.roles,source.roles);
+  const expectedRoles=source.roles.map(r=>({...r,qualifiedMemberIds:r.qualifiedMemberIds??before.people.filter(p=>p.eligibleRoleNames.includes(r.roleName)).map(p=>p.id)}));
+  assert.deepEqual(copied.roleNames,source.roleNames);assert.deepEqual(copied.roles,expectedRoles,'复制来源航班的实际资质名单，旧通用名单明确封存');
   assert.equal(copied.windowStart,target.windowStart);assert.equal(copied.windowEnd,target.windowEnd);
   assert.deepEqual(after.flightLibrary.filter(f=>f.flightNo!=='NEW888'),before.flightLibrary.filter(f=>f.flightNo!=='NEW888'));
-  assert.deepEqual(after.people,before.people,'资质共用原岗位名单');assert.deepEqual(after.plans,before.plans,'旧班表保持');
+  assert.deepEqual(after.people,before.people,'人员基本资料保持');assert.deepEqual(after.plans,before.plans,'旧班表保持');
   assert.deepEqual(await state('B'),beforeB,'B组保持');
   for(const width of [1440,390]) {
     await call('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:false});

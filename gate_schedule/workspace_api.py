@@ -117,9 +117,9 @@ def _attach_scoped_workspace(app, database_path, groups, group_id, recovery_erro
             raise HTTPException(422, str(error)) from error
 
     @app.get('/duty-statistics')
-    def get_duty_statistics(month: str | None = None):
+    def get_duty_statistics(month: str | None = None, serviceDate: str | None = None):
         if workspace is None: raise HTTPException(503, '请先恢复数据')
-        try: return workspace.duty_statistics(month)
+        try: return workspace.duty_statistics(month, service_date=serviceDate)
         except (ValueError, KeyError, TypeError) as error: raise HTTPException(422, str(error)) from error
 
     @app.get('/workspace/duty-roster/export')

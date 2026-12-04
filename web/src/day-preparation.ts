@@ -1,7 +1,7 @@
 import type { Cell, Day, Flight, State } from "./workbench-model";
 
 type BaseRotation = Pick<State["configuration"], "rotationEnabled" | "rotationMinutes">;
-export type Preparation = { mode: "archive" | "reschedule"; day: Day; selected: Set<string>; supportMode: boolean; rotation?: BaseRotation; requiredCounts?: "latest" | "day"; configurationSource?: "latest" | "day" };
+export type Preparation = { mode: "archive" | "reschedule"; day: Day; selected: Set<string>; supportMode: boolean; rotation?: BaseRotation; requiredCounts?: "latest" | "day"; configurationSource?: "latest" | "day"; dutyChanges?: {slot: "duty-0" | "duty-1"; memberId: string | null}[] };
 
 export const weekdayOf = (date: string) => String(new Date(`${date}T12:00:00Z`).getUTCDay());
 
@@ -65,6 +65,8 @@ function applyConfiguration(day: Day, state: State, policy: "keep-day" | "latest
       cell.workModeOverride = included ? role?.workModeOverride ?? null : null;
       cell.workStart = included ? role?.workStart ?? null : null; cell.workEnd = included ? role?.workEnd ?? null : null;
       cell.exclusiveSameFlightOverride = included ? role?.exclusiveSameFlight ?? false : false;
+      if (role?.qualifiedMemberIds !== undefined) cell.qualifiedMemberNames = state.people.filter(p=>role.qualifiedMemberIds!.includes(p.id)).map(p=>p.name);
+      else delete cell.qualifiedMemberNames;
     }
   }
 }
@@ -147,6 +149,8 @@ export function useDayPreparationConfiguration(preparation: Preparation, state: 
   for (const cell of day.cells) {
     const original = source.cells.find(c => c.flightId === cell.flightId && c.roleName === cell.roleName);
     if (original) {
+      if (original.qualifiedMemberNames !== undefined) cell.qualifiedMemberNames = [...original.qualifiedMemberNames];
+      else delete cell.qualifiedMemberNames;
       cell.workModeOverride = original.workModeOverride;
       cell.workStart = original.workStart; cell.workEnd = original.workEnd;
       if (original.exclusiveSameFlightOverride == null) delete cell.exclusiveSameFlightOverride;

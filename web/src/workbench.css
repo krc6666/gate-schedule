@@ -509,6 +509,9 @@
 .schedule-sheet .wb-matrix .cell-warning { top: 3px; right: 30px; }
 .schedule-sheet .wb-matrix .cell-detail-button { top: auto; right: 2px; bottom: 2px; z-index: 4; display: grid; width: 24px; height: 24px; min-height: 24px; padding: 0; place-items: center; border: 1px solid #e2e5e9; border-radius: 4px; background: #fff; opacity: .75; }
 .schedule-sheet .wb-matrix .cell-detail-button:hover, .schedule-sheet .wb-matrix .cell-detail-button:focus-visible { opacity: 1; background: #f3f4f5; }
+@media (hover: hover) and (pointer: fine) {
+  .schedule-sheet .wb-matrix td:not(:hover):not(:focus-within) :is(.schedule-position-actions button, .cell-detail-button) { opacity: 0; pointer-events: none; }
+}
 .schedule-display-menu { width: min(280px, calc(100vw - 32px)); }
 .schedule-size-control span { overflow-wrap: anywhere; }
 .schedule-clear-all { display: grid; width: 32px; height: 30px; min-height: 30px; padding: 0; place-items: center; }
@@ -634,3 +637,5 @@
   .schedule-board-layout.has-personnel { grid-template-columns: minmax(0, 1fr); }
   .schedule-board-layout > .schedule-palette { position: static; max-height: 240px; }
 }
+
+.prepare-confirmation{border:1px solid #dbe4ef;border-radius:7px;padding:12px;margin:12px 0;background:#f8fafc}.prepare-confirmation>h3{margin:0 0 8px}.prepare-duty-fields{display:flex;flex-wrap:wrap;gap:12px}.prepare-duty-fields label{display:grid;gap:5px;flex:1;min-width:130px}.prepare-duty-fields select{width:100%}.prepare-confirmation .duty-summary-cards{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.prepare-confirmation .duty-summary-card{flex:1;min-width:130px}.prepare-confirmation .half-rest-menu{grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));max-height:280px}.prepare-confirmation .work-flight-selector{min-width:0}.prepare-confirmation .half-rest-person{flex-wrap:wrap}

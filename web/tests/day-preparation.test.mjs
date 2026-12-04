@@ -6,6 +6,23 @@ import { fileURLToPath } from 'node:url';
 const bundle = await build({entryPoints:[fileURLToPath(new URL('../src/day-preparation.ts', import.meta.url))], bundle:true, write:false, format:'esm', target:'es2022'});
 const { startPreparation, loadPreparationConfiguration, useDayPreparationConfiguration, setPreparationRequiredCounts, applyWeeklyFlights, copyPreparationAttendance, confirmPreparation } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
+test('flight qualifications refresh independently and explicit empty never uses legacy defaults',()=>{
+  const {day,state}=fixture();
+  day.cells[0].qualifiedMemberNames=['旧当天名单'];
+  state.flightLibrary[0].roles[0].qualifiedMemberIds=[];
+  const p=startPreparation(day,state,'reschedule');
+  assert.deepEqual(p.day.cells[0].qualifiedMemberNames,[]);
+  useDayPreparationConfiguration(p,state,day);
+  assert.deepEqual(p.day.cells[0].qualifiedMemberNames,['旧当天名单']);
+  state.flightLibrary[0].roles[0].qualifiedMemberIds=['a'];
+  loadPreparationConfiguration(p,state);
+  assert.deepEqual(p.day.cells[0].qualifiedMemberNames,['甲']);
+  delete state.flightLibrary[0].roles[0].qualifiedMemberIds;
+  loadPreparationConfiguration(p,state);
+  assert.equal(p.day.cells[0].qualifiedMemberNames,undefined);
+  assert.deepEqual(day.cells[0].qualifiedMemberNames,['旧当天名单']);
+});
+
 test('支援模式在两个准备窗口沿用统一配置，切换和重新载入配置不提前保存',()=>{
   for(const mode of ['archive','reschedule']) {
     const {day,state}=fixture();state.supportMode=true;

@@ -33,10 +33,17 @@ export function bindWorkFlights(root: HTMLElement, day: Day, changed: () => void
   });
 }
 
-export function halfRestSelector(day: Day, people: State['people'], selected?: Set<string>): string {
+export function halfRestSummary(day: Day, selected?: Set<string>): string {
+  const flights = day.flights.filter(f=>!selected || selected.has(f.id));
+  return day.memberAvailability.filter(a=>a.participating && a.halfRest).map(a=>
+    `${a.memberName}（${a.halfRest === 'selected-flights' ? a.workFlightNos?.filter(n=>flights.some(f=>f.flightNo===n)).join('、') || '未选择航班' : halfRestLabel(a.halfRest)}）`
+  ).join('；') || '无半休人员';
+}
+
+export function halfRestSelector(day: Day, people: State['people'], selected?: Set<string>, expanded = false): string {
   const candidates = people.filter(p=>p.active && (p.status??'正常')==='正常' && day.roster.includes(p.name));
   const count=day.memberAvailability.filter(a=>a.participating && a.halfRest).length;
-  return `<details id="half-rest-selector" class="half-rest-selector"><summary class="btn btn-sm btn-outline-secondary">半休人员 <span data-half-rest-count>${count||''}</span></summary><div class="half-rest-menu" role="group" aria-label="半休人员多选">${candidates.map(p=>{
+  return `<details id="half-rest-selector" class="half-rest-selector" ${expanded ? 'open' : ''}><summary class="btn btn-sm btn-outline-secondary">半休人员 <span data-half-rest-count>${count||''}</span></summary><p data-half-rest-summary class="section-note">${html(halfRestSummary(day,selected))}</p><div class="half-rest-menu" role="group" aria-label="半休人员多选">${candidates.map(p=>{
     const entry=day.memberAvailability.find(a=>a.memberName===p.name) ?? {memberName:p.name,participating:false,availableFrom:null,availableUntil:null};
     return `<div class="half-rest-option"><div class="half-rest-person"><label><input type="checkbox" data-half-rest-person="${html(p.name)}" aria-label="${html(p.name)}设为半休" ${entry.halfRest&&entry.participating?'checked':''} ${entry.participating?'':'disabled'} /><span>${html(p.name)}</span></label><span>按航班选择</span></div>${workFlightSelector(day,entry,selected,!!p.teamLeader)}</div>`;
   }).join('')||'<p>请先选择正常启用的当天人员。</p>'}</div><p class="section-note">每个勾选航班都必须安排至少一个岗位，未勾选航班不排。勾1、2就必须上1、2；勾4、5、6就必须上4、5、6。普通人员至少勾选一班；分队长可不选，但选了也须逐班安排。其他人手不足的岗位允许留空并提示；若勾选航班无法安排，会说明姓名和航班并保留原表。共享岗位覆盖的航班须全部勾选。确认重新排班后生效，取消保留原表。</p></details>`;
@@ -57,6 +64,11 @@ export function syncHalfRest(root: HTMLElement, day: Day): void {
   });
   const count=root.querySelector('[data-half-rest-count]');
   if(count)count.textContent=String(day.memberAvailability.filter(a=>a.participating&&a.halfRest).length||'');
+  const summary=root.querySelector('[data-half-rest-summary]');
+  if(summary) {
+    const checks=[...root.querySelectorAll<HTMLInputElement>('[data-prepare-flight]')];
+    summary.textContent=halfRestSummary(day,checks.length ? new Set(checks.filter(i=>i.checked).map(i=>i.dataset.prepareFlight!)) : undefined);
+  }
 }
 
 export function bindHalfRest(root: HTMLElement, day: Day): void {

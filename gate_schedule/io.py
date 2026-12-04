@@ -7,6 +7,11 @@ from .domain import default_half_rest_settings, validate_half_rest_settings, val
 from .domain import validate_support_settings, dedicated_support_threshold, validate_daily_role_limits
 
 
+def _qualifications(item):
+    from .domain import validate_qualification_names
+    return validate_qualification_names(item['qualifiedMemberIds']) if 'qualifiedMemberIds' in item else None
+
+
 def scenario_from_dict(data: dict) -> Scenario:
     if 'dedicatedOverlapProtection' in data and type(data['dedicatedOverlapProtection']) is not bool:
         raise ValueError('专岗重叠航班保护规则版本须为布尔值')
@@ -41,6 +46,7 @@ def scenario_from_dict(data: dict) -> Scenario:
             covered_flight_ids=tuple(item.get("coveredFlightIds", ())),
             timing_mode=item.get("timingMode", "exact"), concurrent=item.get("concurrent", False), exclusive_same_flight=item.get("exclusiveSameFlight", False),
             exclusive_flight_ids=tuple(item.get("exclusiveFlightIds", ())),
+            qualified_member_ids=_qualifications(item),
         )
         for item in data["tasks"]
     )
@@ -166,7 +172,8 @@ def scenario_to_dict(scenario: Scenario) -> dict:
              "requiredCount": item.required_count, "taskKind": item.task_kind, "locationId": item.location_id,
              "lockedMemberIds": list(item.locked_member_ids), "serviceStage": item.service_stage,
              "coveredFlightIds": list(item.covered_flight_ids), "timingMode": item.timing_mode, "concurrent": item.concurrent, **({"exclusiveSameFlight": True} if item.exclusive_same_flight else {}),
-             **({"exclusiveFlightIds": list(item.exclusive_flight_ids)} if item.exclusive_flight_ids else {})}
+             **({"exclusiveFlightIds": list(item.exclusive_flight_ids)} if item.exclusive_flight_ids else {}),
+             **({'qualifiedMemberIds': list(item.qualified_member_ids)} if item.qualified_member_ids is not None else {})}
             for item in scenario.tasks
         ],
         "rotations": [
@@ -228,6 +235,7 @@ def _split_boarding_tasks_at_arrival_flight_ends(
                     covered_flight_ids=task.covered_flight_ids,
                     timing_mode=task.timing_mode, concurrent=task.concurrent, exclusive_same_flight=task.exclusive_same_flight,
                     exclusive_flight_ids=task.exclusive_flight_ids,
+                    qualified_member_ids=task.qualified_member_ids,
                 )
             )
         task_ids_by_original[task.id] = tuple(segment_ids)
@@ -244,6 +252,7 @@ def normalize_saved_scenario(raw: dict, assignments: list[dict]) -> tuple[dict, 
         location_id=t.get("locationId"), locked_member_ids=tuple(t.get("lockedMemberIds", ())), service_stage=t.get("serviceStage"),
         covered_flight_ids=tuple(t.get("coveredFlightIds", ())), timing_mode=t.get("timingMode", "exact"), concurrent=t.get("concurrent", False), exclusive_same_flight=t.get("exclusiveSameFlight", False),
         exclusive_flight_ids=tuple(t.get("exclusiveFlightIds", ())),
+        qualified_member_ids=_qualifications(t),
     ) for t in raw["tasks"])
     _, mapping = _split_boarding_tasks_at_arrival_flight_ends(original_tasks, normalized.flights) if normalized.release_policy == "flight" else (original_tasks, {t.id: (t.id,) for t in original_tasks})
     migrated = []

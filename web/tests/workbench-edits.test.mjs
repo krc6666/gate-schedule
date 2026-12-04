@@ -40,6 +40,14 @@ function fixture() {
   return {edits,state,plan,commands,reject:action=>{rejected=action;},validate:value=>{valid=value;},confirmations:()=>confirmations};
 }
 
+test('saving a flight qualification closes its dialog and preserves pending day input',()=>{
+  const {edits,plan}=fixture();
+  edits.dayDirty=true;
+  const result=edits.committed('save-flight-qualification',plan);
+  assert.equal(result.closeDialog,true);
+  assert.equal(edits.dayDirty,true);
+});
+
 test('每日岗位上限统一保存、失败保留、关闭保留次数',async()=>{
   const h=fixture(),e=h.edits;
   e.settings.dailyRoleLimits=[{roleName:'核验',enabled:true,maxCount:2}];

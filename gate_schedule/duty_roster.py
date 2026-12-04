@@ -166,6 +166,22 @@ def update_slot(state,payload):
     state['dutyRoster']['overrides']=[r for r in state['dutyRoster']['overrides'] if r['date']!=day]+[result]
 
 
+def apply_preparation_changes(state, service_date, payload):
+    """Apply the dialog's staged edits through the existing slot owner in one commit."""
+    if not isinstance(payload, dict) or payload.get('date') != service_date:
+        raise ValueError('值班确认日期与排班日期不一致，请重新核对')
+    changes = payload.get('changes')
+    if not isinstance(changes, list):
+        raise ValueError('值班确认资料无效，请重新核对')
+    align_work_month(state, service_date)
+    for change in changes:
+        if not isinstance(change, dict) or change.get('slot') not in ('duty-0', 'duty-1'):
+            raise ValueError('值班确认位置无效')
+        if change.get('memberId') is not None and not isinstance(change.get('memberId'), str):
+            raise ValueError('值班人员无效')
+        update_slot(state, {**change, 'date': service_date})
+
+
 def export_roster(state,month):
     book=Workbook();sheet=book.active;sheet.title='值班备勤表'
     sheet.append(ROSTER_HEADERS)
