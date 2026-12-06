@@ -30,6 +30,7 @@ import {sharedPoolAcceptance} from './shared-pool-acceptance.mjs';
 import {flightDedicationAcceptance} from './flight-dedication-acceptance.mjs';
 import {manualDragAcceptance} from './manual-drag-acceptance.mjs';
 import {dragSpeedAcceptance} from './drag-speed-acceptance.mjs';
+import {settingsSaveAcceptance} from './settings-save-acceptance.mjs';
 import {immediateDragAcceptance} from './immediate-drag-acceptance.mjs';
 import {verifyFlightHalfRest} from './half-rest-acceptance.mjs';
 import {cellNotesAcceptance} from './cell-notes-acceptance.mjs';
@@ -54,7 +55,7 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
   let stored=null,revision=0,saves=0,mode='',release;
   let scopeVersions={A:0,B:0,shared:0},scopeSynced=-1;
   if(process.env.GATE_TEST_CONTINUATION_SNAPSHOT){const snapshot=JSON.parse(await readFile(process.env.GATE_TEST_CONTINUATION_SNAPSHOT,'utf8'));stored=snapshot.documents;revision=snapshot.revision;}
-  else if(process.env.GATE_TEST_DRAG_SPEED_ONLY==='1'||process.env.GATE_TEST_IMMEDIATE_DRAG_ONLY==='1'){
+  else if(process.env.GATE_TEST_SETTINGS_SAVE_ONLY==='1'||process.env.GATE_TEST_DRAG_SPEED_ONLY==='1'||process.env.GATE_TEST_IMMEDIATE_DRAG_ONLY==='1'){
     stored=JSON.parse(execFileSync(process.env.GATE_TEST_PYTHON??join(repo,'.venv-local/Scripts/python.exe'),
       ['-X','utf8','-B','-c','import json;from tests.test_drag_performance import drag_documents;print(json.dumps(drag_documents(12)))'],{cwd:repo,encoding:'utf8'}));
     revision=1;
@@ -277,6 +278,10 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
   }
   const addPerson=async name=>{await click('[data-view=config]');await click('#add-person');await value('#person-name',name);await click('#save-person');await until(()=>evaluate('!document.querySelector("#person-form")'),'保存人员')};
   const save=async()=>{await click('#cloud-save');await until(()=>evaluate('!document.querySelector("#cloud-save").disabled'),'云端回执')};
+  if(process.env.GATE_TEST_SETTINGS_SAVE_ONLY==='1'){
+    await settingsSaveAcceptance({evaluate,click,until,call,save,login,ready,released:()=>holder==='',directory});
+    assert.equal(errors.length,0,JSON.stringify(errors));return;
+  }
   if(process.env.GATE_TEST_IMMEDIATE_DRAG_ONLY==='1'){
     await immediateDragAcceptance({evaluate,click,until,call});
     assert.equal(errors.length,0,JSON.stringify(errors));return;

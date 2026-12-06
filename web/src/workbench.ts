@@ -19,6 +19,7 @@ import { startPreparation, loadPreparationConfiguration, useDayPreparationConfig
 import { ScheduleEditor } from "./schedule-editor";
 import { ScheduleDrag } from "./schedule-drag";
 import { ManualMoves } from "./manual-moves";
+import { TemplateEdits } from './template-edits';
 import { paletteHtml, bindPalette } from "./schedule-palette";
 import { scheduleExtras, bindScheduleExtras } from "./schedule-extras";
 import { bindPriorityStatistics } from "./priority-statistics";
@@ -54,10 +55,24 @@ const edits = new WorkbenchEdits({
   reportError: text => { message=text; dialogError=text; warningMessage=true; render(); },
   changed: () => { dialogError = ""; render(); },
 });
-const hasUnsaved = () => edits.hasChanges || manualMoves.pending;
+const templateEdits = new TemplateEdits({
+  current: () => state,
+  save: async (flight, revision) => responseJson(await groupFetch(`/api/groups/${activeGroup}/workspace/command`, {
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Gate-Rule-Schema': 'flight-role-v2'},
+    body: JSON.stringify({expectedRevision: revision, action: 'save-flight-template', payload: flight}),
+  })),
+  adopted: next => { Object.assign(state, next); if (!edits.dayDirty) edits.resetDay(plan()); },
+  changed: () => { if (state) updateSaveStatus(); },
+});
+const hasUnsaved = () => edits.hasChanges || manualMoves.pending || templateEdits.pending;
 function updateSaveStatus(): void {
-  const text = hasUnsaved() ? "有未保存的修改" : "已保存";
+  const text = templateEdits.error ? `设置未保存：${templateEdits.error}` : templateEdits.pending ? '设置保存中，可继续修改' : hasUnsaved() ? "有未保存的修改" : "已保存";
   root.querySelectorAll(".save-state, #rules-save-status").forEach(el => el.textContent = text);
+  let retry = root.querySelector<HTMLButtonElement>('#retry-template-settings');
+  if (templateEdits.error && !retry) {
+    retry = document.createElement('button'); retry.id = 'retry-template-settings'; retry.textContent = '重试保存设置';
+    retry.onclick = () => { void templateEdits.flush(); }; root.querySelector('.save-state')?.after(retry);
+  } else if (!templateEdits.error) retry?.remove();
   cloudBridge.refresh();
 }
 
@@ -159,6 +174,7 @@ function markBusy(): void {
   }
 }
 async function canLeave(): Promise<boolean> {
+  if (templateEdits.pending && !await templateEdits.flush()) return false;
   return edits.beforeContinue();
 }
 function discardChanges(): void {
@@ -180,6 +196,8 @@ function resetEditable(): void {
   viewingFormal = !!plan()?.adopted && !plan()?.schedule?.tasks.length;
 }
 async function run(action: string, payload: unknown = {}, id = plan()?.id ?? null): Promise<boolean> {
+  if (busy) return false;
+  if (templateEdits.pending && !await templateEdits.flush()) return false;
   if (busy) return false;
   if (dialog) {
     dialog.fields = Object.fromEntries([...root.querySelectorAll<HTMLInputElement | HTMLSelectElement>("#app-dialog input[id], #app-dialog select[id]")].map(el => [el.id, el instanceof HTMLInputElement && el.type === "checkbox" ? el.checked : el.value]));
@@ -273,6 +291,7 @@ function arrangeSchedulePage(noticesOpen: boolean): void {
 
 function render(): void {
   if (!cloudBridge.active) return;
+  const scrollPosition = previousSection === section ? { left: window.scrollX, top: window.scrollY } : null;
   cancelAnimationFrame(deferredMoveRender); deferredMoveRender = 0;
   displayedRevision = state.revision;
   cloudBridge.refresh();
@@ -293,7 +312,7 @@ function render(): void {
   const noticeTag = section === "schedule" ? "div" : "details";
   const noticeHeadingTag = section === "schedule" ? "div" : "summary";
   const notice = state.trialInfo ? `<aside id="trial-notice" class="trial-notice"><${noticeTag}><${noticeHeadingTag}><strong>${html(state.trialInfo.label)}</strong><span>出勤、人数和时段含试用假设${section === "schedule" ? "" : " · 查看说明"}</span></${noticeHeadingTag}><p>航班和人员取自历史资料；出勤、岗位人数及时段含试用假设。可直接自动排班或手动调整。</p><p>${html(state.trialInfo.source)}</p>${plan()?.day.roleConfigs.some(r=>r.workMode && r.workMode!=="timed") ? "<p>当前按环节安排：旧试用的20/25分钟不用于环节岗位计算，以当前岗位性质和航班衔接为准。</p>" : ""}<ul>${state.trialInfo.assumptions.map(item => `<li>${html(item)}</li>`).join("")}</ul></${noticeTag}></aside>` : "";
-  const body = section === "config" ? configPage(state, edits.day, edits.dayDirty, edits.roleTimings) : section === "flights" ? (weeklyFlightsHtml(state, edits.day, selectedDate) + flightLibraryHtml(state) + `<details id="day-preparation-details" class="workspace-section"><summary>当天航班与人员 · 临时调整</summary>${flightsPage(p, edits.day, selectedDate, edits.dayDirty,state.people)}</details>`) : section === "rules" ? rulesPage({ ...state, dailyRoleLimits: edits.settings.dailyRoleLimits ?? state.dailyRoleLimits, dedicatedSupportThreshold: edits.settings.dedicatedSupportThreshold ?? state.dedicatedSupportThreshold, workRules: edits.settings.workRules ?? state.workRules, configuration: edits.settings.configuration ?? state.configuration, balanceSettings: edits.settings.balanceSettings ?? state.balanceSettings, teamLeaderSettings: edits.settings.teamLeaderSettings ?? state.teamLeaderSettings, halfRestSettings: edits.settings.halfRestSettings ?? state.halfRestSettings, relaxedShiftSettings: edits.settings.relaxedShiftSettings ?? state.relaxedShiftSettings, handoffPreferences: edits.settings.handoffPreferences ?? state.handoffPreferences }, p, edits.day) : section === "statistics" ? statisticsPage(state,edits.settings.dutyRoster??null,selectedDate) : section === "history" ? historyPage(state) : scheduleHtml(p);
+  const body = section === "config" ? configPage(templateEdits.view(state), edits.day, edits.dayDirty, edits.roleTimings) : section === "flights" ? (weeklyFlightsHtml(state, edits.day, selectedDate) + flightLibraryHtml(state) + `<details id="day-preparation-details" class="workspace-section"><summary>当天航班与人员 · 临时调整</summary>${flightsPage(p, edits.day, selectedDate, edits.dayDirty,state.people)}</details>`) : section === "rules" ? rulesPage({ ...state, dailyRoleLimits: edits.settings.dailyRoleLimits ?? state.dailyRoleLimits, dedicatedSupportThreshold: edits.settings.dedicatedSupportThreshold ?? state.dedicatedSupportThreshold, workRules: edits.settings.workRules ?? state.workRules, configuration: edits.settings.configuration ?? state.configuration, balanceSettings: edits.settings.balanceSettings ?? state.balanceSettings, teamLeaderSettings: edits.settings.teamLeaderSettings ?? state.teamLeaderSettings, halfRestSettings: edits.settings.halfRestSettings ?? state.halfRestSettings, relaxedShiftSettings: edits.settings.relaxedShiftSettings ?? state.relaxedShiftSettings, handoffPreferences: edits.settings.handoffPreferences ?? state.handoffPreferences }, p, edits.day) : section === "statistics" ? statisticsPage(state,edits.settings.dutyRoster??null,selectedDate) : section === "history" ? historyPage(state) : scheduleHtml(p);
   root.innerHTML = `<header class="app-header"><div class="app-header-inner"><div class="brand-mark">${icon("calendar")}</div><div class="brand-copy"><h1>自动排班</h1><div>${cloudBridge.workspace ? "\u767b\u673a\u53e3\u4fdd\u969c \u00b7 \u4e91\u7aef\u5de5\u4f5c\u533a" : document.documentElement.dataset.gateLocal === "true" ? "本机保存 · 换设备请导出" : "登机口保障 · 本地工作台"}</div></div><div class="group-switcher" role="group" aria-label="排班组"><label for="active-group">当前组</label><select id="active-group" aria-label="当前组"><option value="A" ${activeGroup === "A" ? "selected" : ""}>A 组</option><option value="B" ${activeGroup === "B" ? "selected" : ""}>B 组</option></select></div><label class="date-control">${icon("calendar")}<input id="service-date" type="date" value="${html(selectedDate)}" aria-label="排班日期" /></label><span class="save-state">${busy ? "正在保存…" : hasUnsaved() ? "有未保存修改" : "✓ 已保存"}</span></div></header>
   <div class="app-layout"><nav class="app-nav" aria-label="主要导航">${navigation.map(n => `<button class="nav-item ${section === n.id ? "active" : ""}" data-view="${n.id}" ${section === n.id ? 'aria-current="page"' : ""}>${icon(n.icon)}<span>${n.title}</span></button>`).join("")}<div class="nav-spacer"></div><label class="nav-item nav-data-action">${icon("upload")}<span>导入数据</span><input id="restore-workspace" type="file" accept=".xlsx,.json" hidden /></label><button id="export-complete-configuration" class="nav-item nav-data-action" title="导出人员、规则、航班与全部历史班表">${icon("download")}<span>导出配置</span></button></nav>
   <main class="app-main wb-main"><div class="content-head"><div><h2>${current.title}</h2><div class="text-muted">${p?.day.flights.length ?? 0} 个航班 · ${p?.day.memberAvailability.filter(a => a.participating).length ?? 0} 人出勤 · ${p?.draft.length ?? 0} 个岗位已排${edits.dayDirty ? ' · <span class="text-danger">当天资料未保存</span>' : ""}</div></div></div>${message ? `<div class="app-message ${warningMessage ? "edit-warning" : ""}" role="${warningMessage ? "alert" : "status"}">${html(message)}</div>` : ""}${notice}<div class="view-root">${body}</div></main></div>${dialog && !edits.confirming ? dialogHtml(dialog) : ""}${edits.confirming ? modal("有未保存的修改", `<p>是否先保存本次修改，再继续刚才的操作？</p>${dialogError ? `<p class="text-danger" role="alert">${html(dialogError)}</p>` : ""}`, '<button id="leave-save" class="btn btn-primary">保存并继续</button><button id="leave-discard" class="btn btn-outline-danger">放弃修改</button><button id="leave-stay" class="btn btn-outline-secondary">继续编辑</button>', null) : ""}`;
@@ -356,9 +375,11 @@ function render(): void {
     toast.querySelector<HTMLButtonElement>("button")!.onclick = () => { editToast = false; toast.remove(); };
     root.append(toast);
   }
+  if (scrollPosition) window.scrollTo({ ...scrollPosition, behavior: "instant" });
 }
 async function navigate(next: Section): Promise<void> {
   if (busy || next === section) return;
+  if (templateEdits.pending && !await templateEdits.flush()) return;
   if (!await edits.beforeContinue(true)) return;
   if ((next === 'schedule' || next === 'statistics') && state.dutyMonthNeedsAlignment && plan()) {
     if (!await run('align-duty-month')) return;
@@ -369,7 +390,8 @@ async function navigate(next: Section): Promise<void> {
 function bindShared(): void {
   root.querySelector<HTMLSelectElement>("#active-group")!.onchange = async event => {
     const next = (event.target as HTMLSelectElement).value;
-    if ((next !== "A" && next !== "B") || busy || next === activeGroup || !await canLeave()) { render(); return; }
+    if ((next !== "A" && next !== "B") || busy || next === activeGroup) { render(); return; }
+    if (!await canLeave()) { (event.target as HTMLSelectElement).value = activeGroup; return; }
     busy = true; markBusy();
     try {
       const response = await fetch(`/api/groups/${next}/workspace`);
@@ -389,7 +411,8 @@ function bindShared(): void {
   root.querySelectorAll<HTMLButtonElement>("[data-view], [data-go]").forEach(b => b.onclick = () => navigate((b.dataset.view ?? b.dataset.go) as Section));
   root.querySelector<HTMLInputElement>("#service-date")!.onchange = async event => {
     const date = (event.target as HTMLInputElement).value;
-    if (busy || !await canLeave()) { render(); return; }
+    if (busy) { render(); return; }
+    if (!await canLeave()) { (event.target as HTMLInputElement).value = selectedDate; return; }
     if (!date) { render(); return; }
     await run("new-plan", {serviceDate: date});
   };
@@ -467,7 +490,8 @@ function bindConfig(): void {
     const person = state.people.find(p => p.id === input.dataset.teamLeader)!;
     void run("save-person", { id: person.id, name: person.name, active: person.active, teamLeader: input.checked });
   });
-  bindTemplateConfig(root, state, run, {draft:edits.roleTimings,changed:updateSaveStatus,save:()=>edits.save("timings")});
+  bindTemplateConfig(root, templateEdits.view(state), run, {draft:edits.roleTimings,changed:updateSaveStatus,save:()=>edits.save("timings")},
+    (flightNo, role) => templateEdits.add(flightNo, role));
   root.querySelector<HTMLInputElement>("#import-complete-configuration")!.onchange = async event => {
     const file = (event.target as HTMLInputElement).files?.[0];
     if (busy || !file || !await canLeave()) return;
@@ -1252,9 +1276,10 @@ root.addEventListener("input", event => {
 });
 root.addEventListener("change", () => cloudBridge.refresh());
 cloudBridge.hasEdits = () => hasUnsaved() || !!dialog && editedDialog === dialog;
-cloudBridge.canTransfer = () => !busy && !dialog && !edits.confirming;
+cloudBridge.canTransfer = () => !busy && !templateEdits.pending && !dialog && !edits.confirming;
 cloudBridge.prepare = async () => {
   if (busy || dialog || edits.confirming) return false;
+  if (templateEdits.pending && !await templateEdits.flush()) return false;
   const ok = await edits.save();
   cloudBridge.refresh();
   return ok && !hasUnsaved();

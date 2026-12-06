@@ -1,6 +1,7 @@
 import { html, type State, type FlightTemplate } from "./workbench-model";
 import type { RoleTimingDraft } from './role-timing-draft';
 import {flightTimingExceptions, bindFlightTimingExceptions} from './flight-timing-exceptions';
+import type { TemplateRoleEdit } from './template-edits';
 
 export function templatePositions(state: State): string {
   const options = state.flightLibrary.map(f => `<option value="${html(f.flightNo)}">${html(f.flightNo)}</option>`).join('');
@@ -35,7 +36,7 @@ export function roleTimingRules(state: State, draft: RoleTimingDraft = new Map()
   return `<details id="role-relative-timing-settings" class="workspace-section"><summary><strong>岗位工作起止时间</strong><small>${configured} 个岗位已设置 · 未设置按完整航班保障时间</small></summary><p class="section-note">按航班模板的“保障开始”（本规则按到达时间处理）填岗位开始与结束偏移分钟；偏移可为负数。开始默认0；结束留空表示使用完整航班保障时间，可以直接保存。填写结束时须晚于开始，单段不超过24小时。只有上一岗结束并满足走动预留后才能接下一航班。接续首选和备选顺序仍生效，但时间冲突不会为了保顺位而放行。设置后载入当天基础配置并重新排班生效。大件岗仍使用“大件保障”的专用时段与轮换规则。</p><div class="table-responsive"><table class="data-table role-timing-table"><thead><tr><th>岗位</th><th>开始偏移（分钟）</th><th>结束偏移（分钟）</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>${flightTimingExceptions(state,draft)}<div class="button-row"><button id="save-role-timings" class="btn btn-primary">保存岗位时间</button><span id="role-timings-status" class="text-muted" role="status">${draft.size ? "有未保存的岗位时间" : "岗位时间已保存"}</span></div><p class="section-note">可连续修改多个岗位，最后点击“保存岗位时间”统一保存。开始默认0，结束留空按完整航班时间保存；清除也在统一保存后生效。非法时段全部不保存并保留输入。</p></details>`;
 }
 
-export function bindTemplateConfig(root: HTMLElement, state: State, save: (action: string, payload: unknown) => Promise<boolean>, timing?: {draft: RoleTimingDraft; changed: () => void; save: () => Promise<boolean>}): void {
+export function bindTemplateConfig(root: HTMLElement, state: State, save: (action: string, payload: unknown) => Promise<boolean>, timing?: {draft: RoleTimingDraft; changed: () => void; save: () => Promise<boolean>}, editRole?: (flightNo: string, role: TemplateRoleEdit) => void): void {
   bindFlightTimingExceptions(root,state,timing);
   const source = root.querySelector<HTMLSelectElement>('#copy-source-flight');
   const target = root.querySelector<HTMLSelectElement>('#copy-target-flight');
@@ -65,6 +66,7 @@ export function bindTemplateConfig(root: HTMLElement, state: State, save: (actio
     updateCopy();
   }
   root.querySelectorAll<HTMLInputElement>('[data-template-support]').forEach(input=>input.onchange=()=>{
+    if (editRole) { editRole(input.dataset.templateSupport!, {roleName: input.dataset.templateRole!, supportRole: input.checked}); return; }
     const flight=structuredClone(state.flightLibrary.find(f=>f.flightNo===input.dataset.templateSupport)!);
     const role=flight.roles?.find(r=>r.roleName===input.dataset.templateRole);
     if(!role)return;
@@ -72,6 +74,7 @@ export function bindTemplateConfig(root: HTMLElement, state: State, save: (actio
     void save('save-flight-template',flight);
   });
   root.querySelectorAll<HTMLSelectElement>("[data-template-mode]").forEach(input => input.onchange = () => {
+    if (editRole) { editRole(input.dataset.templateMode!, {roleName: input.dataset.templateRole!, workModeOverride: input.value}); return; }
     const flight = structuredClone(state.flightLibrary.find(f => f.flightNo === input.dataset.templateMode)!);
     const role = flight.roles?.find(r => r.roleName === input.dataset.templateRole);
     if (!role) return;
@@ -101,6 +104,7 @@ export function bindTemplateConfig(root: HTMLElement, state: State, save: (actio
     rememberTiming(roleName);
   });
   root.querySelectorAll<HTMLInputElement>("[data-template-exclusive]").forEach(input => input.onchange = () => {
+    if (editRole) { editRole(input.dataset.templateExclusive!, {roleName: input.dataset.templateRole!, exclusiveSameFlight: input.checked}); return; }
     const flight = structuredClone(state.flightLibrary.find(f => f.flightNo === input.dataset.templateExclusive)!);
     const role = flight.roles?.find(r => r.roleName === input.dataset.templateRole);
     if (!role) return;
@@ -108,6 +112,7 @@ export function bindTemplateConfig(root: HTMLElement, state: State, save: (actio
     void save("save-flight-template", flight);
   });
   root.querySelectorAll<HTMLInputElement>("[data-template-demand]").forEach(input => input.onchange = () => {
+    if (editRole) { editRole(input.dataset.templateDemand!, {roleName: input.dataset.templateRole!, requiredCount: input.value === '' ? null : Number(input.value)}); return; }
     const flight = structuredClone(state.flightLibrary.find(f => f.flightNo === input.dataset.templateDemand)!);
     flight.roles ??= [];
     let role = flight.roles.find(r => r.roleName === input.dataset.templateRole);

@@ -100,18 +100,13 @@ def schedule_data(scenario, assignments):
 
 
 @lru_cache(maxsize=128)
-def _plan_projection(plan_payload, rule_payload):
+def _plan_projection(plan_payload):
     from .domain import current_schedule_issues
     plan = json.loads(plan_payload)
     day = plan['day']
     imported = imported_day_from_dict(day)
     flights = flights_by_start(imported.flights)
     scenario, issues = plan_scenario(plan)
-    work_scene = scenario
-    if rule_payload is not None:
-        rules = json.loads(rule_payload)
-        if day.get('workRules') != rules:
-            work_scene, _ = plan_scenario({**plan, 'day': {**day, 'workRules': rules}})
     notice = f'{day["serviceDate"]} 尚未选择当天人员。请选择谁来上班，再生成排班。' if day['flights'] and not any(a.get('participating') for a in day.get('memberAvailability', [])) else None
     message = plan.get('message', '当前班表已保存')
     message = message.replace('时间待核对：非专岗已按工作完成或有人接替后释放，请现场核对交接。', '')
@@ -136,8 +131,6 @@ def _plan_projection(plan_payload, rule_payload):
     view = {
         'preparationDay': _prepare_day(day), 'flightColumns': [f.flight_no for f in flights],
         'needsPreparation': day.get('attendanceMode') != 'duty', 'handoffOptions': phase_handoff_options(imported),
-        'taskHandoffOptions': task_handoff_options(work_scene) if work_scene else [],
-        'baggageRulePreview': baggage_coverage_summary(work_scene) if work_scene else None,
         'baggageCoverage': baggage_coverage_summary(scenario) if scenario else None,
         'preparationNotice': notice, 'schedule': schedule_data(scenario, assignments) if scenario else None,
         'issues': issues, 'valid': bool(scenario and scenario.tasks) and not any(i.get('severity') != 'warning' for i in issues),
@@ -149,7 +142,23 @@ def _plan_projection(plan_payload, rule_payload):
     }
     if 'message' in plan:
         view['message'] = message
-    return view, (scenario, work_scene)
+    return view, scenario
+
+
+@lru_cache(maxsize=128)
+def _rule_projection(plan_payload, rule_payload):
+    # Editing future rules only changes the editor's preview. The saved
+    # schedule and its legality still belong to that schedule's own facts.
+    _, scenario = _plan_projection(plan_payload)
+    plan = json.loads(plan_payload)
+    if rule_payload is not None:
+        rules = json.loads(rule_payload)
+        if plan['day'].get('workRules') != rules:
+            scenario, _ = plan_scenario({**plan, 'day': {**plan['day'], 'workRules': rules}})
+    return {
+        'taskHandoffOptions': task_handoff_options(scenario) if scenario else [],
+        'baggageRulePreview': baggage_coverage_summary(scenario) if scenario else None,
+    }, scenario
 
 
 @lru_cache(maxsize=128)
@@ -217,16 +226,23 @@ class Workbench:
         flow_scenarios = []
         rule_payload = json.dumps(state['workRules'], ensure_ascii=False)
         for plan in state['plans'].values():
+            # Configuration status is a live notice, not an input to the saved
+            # schedule. Keep it outside the schedule projection's cache key.
+            plan_payload = json.dumps(plan, ensure_ascii=False)
+            view, scenario = self._plan_projection(plan_payload)
+            rule_view, work_scene = _rule_projection(plan_payload,
+                None if plan['day'].get('workRulesOverride') else rule_payload)
             plan['configurationStatus'] = configuration_status(state, plan)
             if plan.get('adopted'):
                 formal = plan['adopted']
                 plan['formalConfigurationStatus'] = configuration_status(state, {
                     **plan, **formal, 'draft': formal['assignments'], 'adopted': None,
                     'configurationBaseline': formal.get('configurationBaseline')})
-            view, scenarios = self._plan_projection(json.dumps(plan, ensure_ascii=False),
-                None if plan['day'].get('workRulesOverride') else rule_payload)
-            plan.update(deepcopy(view))
-            flow_scenarios.extend(scenarios)
+            # These views contain JSON wire values only. The codec preserves
+            # caller isolation without Python walking every scalar in WASM.
+            plan.update(json.loads(json.dumps(view, ensure_ascii=False)))
+            plan.update(json.loads(json.dumps(rule_view, ensure_ascii=False)))
+            flow_scenarios.extend((scenario, work_scene))
             plan['undoAvailable'] = bool(plan.get('undoEdit') and plan['undoEdit']['atRevision'] == state['revision'])
         state['flowRuleRoles'] = flow_rule_roles(
             [r['roleName'] for r in state['configuration']['roleConfigs']],

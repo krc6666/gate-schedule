@@ -36,6 +36,29 @@ def drag_documents(days=3):
 
 
 class DragPerformanceTests(unittest.TestCase):
+    def test_settings_save_reuses_unchanged_schedule_checks_and_views(self):
+        before, documents = self.request(drag_documents(3))
+        for field, value in [('dedicatedSupportThreshold', before['dedicatedSupportThreshold'] + 1),
+                             ('workRules', {**before['workRules'], 'baggageEnabled': False})]:
+            with self.subTest(field=field):
+                payload = {key: deepcopy(before[key]) for key in ('configuration', 'balanceSettings')}
+                payload.update(preferences=before['handoffPreferences'], **{field: value})
+                with (patch.object(workbench, 'schedule_data', wraps=workbench.schedule_data) as project,
+                      patch.object(workbench, 'validate_schedule', wraps=workbench.validate_schedule) as check,
+                      patch.object(workbench, 'solve', side_effect=AssertionError('保存设置不得自动排班')),
+                      patch.object(workbench.Workbench, '_solve', side_effect=AssertionError('保存设置不得重新排班'))):
+                    after, saved = self.request(documents, {'expectedRevision': before['revision'],
+                        'action': 'save-rules', 'planId': before['selectedPlanId'], 'payload': payload})
+                self.assertEqual(0, project.call_count, '未变班表不应因设置变更而重建人员、矩阵与历史显示')
+                self.assertEqual(0, check.call_count, '未变班表不应按其原有规则重复校验')
+                self.assertEqual(value, after[field])
+                for identity, plan in before['plans'].items():
+                    for key in ('day', 'draft', 'adopted', 'schedule', 'issues', 'valid', 'formalSchedule'):
+                        self.assertEqual(plan.get(key), after['plans'][identity].get(key), (identity, key))
+                    self.assertTrue(after['plans'][identity]['configurationStatus']['stale'])
+                self.assertEqual(documents['group-workspaces-v1']['groups']['B'],
+                                 saved['group-workspaces-v1']['groups']['B'])
+
     def request(self, documents, command=None):
         wire = json.loads(request_sync(json.dumps({
             'documents': documents, 'url': '/api/groups/A/workspace' + ('/command' if command else ''),
