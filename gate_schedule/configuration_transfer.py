@@ -187,8 +187,9 @@ def _apply_configuration(state, payload):
         incoming = normalize_duty_roster(data['dutyRoster'])
         if 'monthAnchors' not in incoming and 'monthAnchors' in state['dutyRoster']:
             incoming['monthAnchors'] = deepcopy(state['dutyRoster']['monthAnchors'])
-        if 'eveningPreferences' not in incoming and 'eveningPreferences' in state['dutyRoster']:
-            incoming['eveningPreferences'] = deepcopy(state['dutyRoster']['eveningPreferences'])
+        for key in ('eveningPreferences', 'secondEveningPreferences'):
+            if key not in incoming and key in state['dutyRoster']:
+                incoming[key] = deepcopy(state['dutyRoster'][key])
         identity_map = {identity: by_name[name]['id'] for name, identity in data.get('peopleIds', {}).items()}
         for key in ('dutyMemberIds', 'standbyMemberIds'):
             incoming[key] = [identity_map.get(i, i) for i in incoming[key]]

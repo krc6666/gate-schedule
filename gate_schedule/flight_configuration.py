@@ -173,7 +173,8 @@ def edit_template(state, payload):
         collections = [state.get('handoffPreferences', []),
                        state.get('balanceSettings', {}).get('priorityFlightRoles', []),
                        state.get('balanceSettings', {}).get('priorityAdjustments', []),
-                       state.get('dutyRoster', {}).get('eveningPreferences', [])]
+                       state.get('dutyRoster', {}).get('eveningPreferences', []),
+                       state.get('dutyRoster', {}).get('secondEveningPreferences', [])]
         collections.extend(state.get('workRules', {}).get(key, [])
                            for key in ('pairs', 'baggage', 'separationGroups', 'forbiddenHandoffs', 'staffingPreferences'))
         rules=state.get('workRules',{})

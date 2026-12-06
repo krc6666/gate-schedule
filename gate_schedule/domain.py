@@ -40,7 +40,7 @@ def validate_duty_roster(value, member_ids=None):
     from datetime import date
     from copy import deepcopy
     fields = {"enabled", "anchorDate", "dutyMemberIds", "standbyMemberIds", "overrides"}
-    if not isinstance(value, dict) or not fields <= set(value) or set(value) - fields - {'eveningPreferences', 'monthAnchors'} or type(value["enabled"]) is not bool:
+    if not isinstance(value, dict) or not fields <= set(value) or set(value) - fields - {'eveningPreferences', 'secondEveningPreferences', 'monthAnchors'} or type(value["enabled"]) is not bool:
         raise ValueError("值班备勤设置字段不完整")
     def iso(text):
         if not isinstance(text, str) or date.fromisoformat(text).isoformat() != text:
@@ -82,13 +82,24 @@ def validate_duty_roster(value, member_ids=None):
         occupied = [i for i in ids if i is not None]
         if len(occupied) != len(set(occupied)) or member_ids is not None and set(occupied)-set(member_ids):
             raise ValueError("两名值班与两名备勤不能重复或引用未知人员")
-    validate_duty_evening_preferences(value.get('eveningPreferences', []))
+    for preferences in duty_evening_preferences_by_slot(value):
+        validate_duty_evening_preferences(preferences)
     return deepcopy(value)
 
 
 def duty_month_anchor(settings, month):
     """One month can follow its actual work date without changing other months."""
     return settings.get('monthAnchors', {}).get(month, settings['anchorDate'])
+
+
+def duty_evening_preferences_by_slot(settings):
+    """The old common list becomes position one; missing position two inherits it.
+
+    Keep the field optional on read so legacy cloud documents remain unchanged.
+    An explicit empty second list means no preference for position two.
+    """
+    first = settings.get('eveningPreferences', [])
+    return first, settings.get('secondEveningPreferences', first)
 
 
 def validate_duty_evening_preferences(value):

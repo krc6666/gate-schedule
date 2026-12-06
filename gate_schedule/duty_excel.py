@@ -1,5 +1,6 @@
 """Visible Excel adapters for the unified roster configuration."""
 from .duty_roster import ROSTER_HEADERS, LEGACY_ROSTER_HEADERS
+from .domain import duty_evening_preferences_by_slot
 
 
 def write_roster_configuration(book, settings, people_ids):
@@ -16,10 +17,14 @@ def write_roster_configuration(book, settings, people_ids):
     for row in settings['overrides']:
         sheet.append([row['date'],*[names.get(i,'') for i in [*row['dutyMemberIds'],*row['standbyMemberIds']]]])
     # Only explicit human arrangements are configuration; automatic rows regenerate.
-    if 'eveningPreferences' in settings:
-        sheet=book.create_sheet('值班岗位优先');sheet.append(['航班号','岗位','启用'])
-        for row in settings['eveningPreferences']:
-            sheet.append([row['flightNo'],row['roleName'],'是' if row['enabled'] else '否'])
+    if 'eveningPreferences' in settings or 'secondEveningPreferences' in settings:
+        separate = 'secondEveningPreferences' in settings
+        sheet=book.create_sheet('值班岗位优先');sheet.append(['航班号','岗位','启用'] + (['值班位置'] if separate else []))
+        for slot, preferences in enumerate(duty_evening_preferences_by_slot(settings), 1):
+            if slot == 2 and not separate: break
+            for row in preferences:
+                sheet.append([row['flightNo'],row['roleName'],'是' if row['enabled'] else '否']
+                             + ([f'值班{slot}号'] if separate else []))
 
 
 def read_roster_configuration(book, data, rows, pairs, yes_no):
@@ -52,5 +57,14 @@ def read_roster_configuration(book, data, rows, pairs, yes_no):
     data['dutyRoster']={'enabled':yes_no(settings['启用值班备勤']),'anchorDate':str(settings['基准工作日']),**qualified,'overrides':overrides}
     if monthly:data['dutyRoster']['monthAnchors']=monthly
     if '值班岗位优先' in book.sheetnames:
-        data['dutyRoster']['eveningPreferences']=[{'flightNo':flight,'roleName':role if role is not None else '', 'enabled':yes_no(enabled)}
-            for flight,role,enabled in rows('值班岗位优先',['航班号','岗位','启用'])]
+        headers = [c.value for c in book['值班岗位优先'][1]]
+        separate = headers == ['航班号','岗位','启用','值班位置']
+        data['dutyRoster']['eveningPreferences'] = []
+        if separate: data['dutyRoster']['secondEveningPreferences'] = []
+        for values in rows('值班岗位优先', ['航班号','岗位','启用'] + (['值班位置'] if separate else [])):
+            flight, role, enabled, *position = values
+            slot = position[0] if separate else '值班1号'
+            if slot not in ('值班1号', '值班2号'):
+                raise ValueError('值班岗位优先的值班位置须为值班1号或值班2号')
+            key = 'eveningPreferences' if slot == '值班1号' else 'secondEveningPreferences'
+            data['dutyRoster'][key].append({'flightNo':flight,'roleName':role if role is not None else '', 'enabled':yes_no(enabled)})

@@ -418,8 +418,9 @@ class Workbench:
             incoming = deepcopy(payload)
             if 'monthAnchors' not in incoming and 'monthAnchors' in state['dutyRoster']:
                 incoming['monthAnchors'] = deepcopy(state['dutyRoster']['monthAnchors'])
-            if 'eveningPreferences' not in incoming and 'eveningPreferences' in state['dutyRoster']:
-                incoming['eveningPreferences'] = deepcopy(state['dutyRoster']['eveningPreferences'])
+            for key in ('eveningPreferences', 'secondEveningPreferences'):
+                if key not in incoming and key in state['dutyRoster']:
+                    incoming[key] = deepcopy(state['dutyRoster'][key])
             incoming = validate_duty_roster(incoming, {p['id'] for p in state['people']})
             if incoming['overrides'] != state['dutyRoster']['overrides']:
                 raise WorkspaceError('人工安排请在轮值表逐日修改或恢复，原设置未改变')
@@ -1004,11 +1005,13 @@ class Workbench:
             **priority_counts_before(state, scenario.service_date, by_flight=True)} if state else {}
         duty = next((r['dutyMemberIds'] for r in duty_statistics(state, scenario.service_date[:7])['rows']
                      if r['date'] == scenario.service_date), []) if state else []
+        from .domain import duty_evening_preferences_by_slot
+        duty_preferences = duty_evening_preferences_by_slot(state['dutyRoster']) if state else ([], [])
         result = solve(scenario, allow_partial=True, previous_roles=previous_roles, priority_counts=counts,
             control=control,
             relaxed_settings=state['relaxedShiftSettings'] if state else None,
-            relaxed_counts=relaxed_counts_before(state, scenario.service_date) if state else {}, duty_member_ids=tuple(i for i in duty if i),
-            duty_preferences=state['dutyRoster'].get('eveningPreferences', []) if state else [])
+            relaxed_counts=relaxed_counts_before(state, scenario.service_date) if state else {}, duty_member_ids=tuple(duty),
+            duty_preferences_by_slot=duty_preferences)
         values = control.latest if control and control.stopped.is_set() and control.keep else result.assignments
         if control:
             control.stage("独立复查资格、冲突与缺口")
@@ -1029,19 +1032,19 @@ class Workbench:
         plan["message"] = ("已生成待完善班表：" + _input_summary(issue_data(scenario, problems)) + "。可保留问题归档或导出。") if problems else "排班已生成并保存，可以调整或继续归档排后天。"
         if state is not None:
             from .domain import duty_evening_task_groups
-            groups = duty_evening_task_groups(scenario, state['dutyRoster'].get('eveningPreferences', []))
-            if groups:
-                for identity in duty or [None, None]:
+            for slot, (identity, preferences) in enumerate(zip(duty or [None, None], duty_preferences), 1):
+                groups = duty_evening_task_groups(scenario, preferences)
+                if groups:
                     duty_name = next((m.name for m in scenario.members if m.id == identity), None)
                     matched = next(((row, a.task_id) for row, tasks in groups for a in values if a.member_id == identity and a.task_id in tasks), None)
                     if matched:
                         row, task_id = matched
                         actual_role = next(t.role_id for t in scenario.tasks if t.id == task_id)
-                        plan['message'] += f"值班晚间岗位：{duty_name}已优先安排{row['flightNo']}／{actual_role}。"
+                        plan['message'] += f"值班晚间岗位（值班{slot}号）：{duty_name}已优先安排{row['flightNo']}／{actual_role}。"
                     elif duty_name:
-                        plan['message'] += f"值班晚间岗位：{duty_name}未能安排所选岗位，请检查当天需求、资格及时间冲突；原限制仍执行。"
+                        plan['message'] += f"值班晚间岗位（值班{slot}号）：{duty_name}未能安排所选岗位，请检查当天需求、资格及时间冲突；原限制仍执行。"
                     else:
-                        plan['message'] += '值班晚间岗位：一名值班人员未配置或未参加本次排班，未应用优先项。'
+                        plan['message'] += f'值班晚间岗位（值班{slot}号）：一名值班人员未配置或未参加本次排班，未应用优先项。'
         dedicated = {t.id for t in scenario.tasks if t.exclusive_same_flight}
         dedicated_shortfalls = [i for i in final_issues if i.code == 'coverage_shortfall' and i.task_id in dedicated]
         if dedicated_shortfalls:

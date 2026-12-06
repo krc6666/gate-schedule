@@ -539,6 +539,7 @@
 .duty-evening-row label { min-width: 0; max-width: 100%; }
 .duty-evening-row input:not([type="checkbox"]), .duty-evening-row select { width: 100%; max-width: 100%; }
 #duty-evening-settings { min-width: 0; margin: 1rem 0; }
+#duty-evening-settings [data-duty-position] { min-width: 0; margin: 1rem 0; }
 @media (max-width: 600px) { .duty-evening-row > label:has(select), .duty-evening-row > label:has(input[list]) { width: 100%; } }
 .schedule-board-layout { display: grid; grid-template-columns: minmax(0, max-content) minmax(220px, 1fr); gap: 14px; align-items: start; margin-bottom: 20px; }
 .schedule-first { padding-top:12px; }
