@@ -35,7 +35,7 @@ export type Issue = { code: string; message: string; taskId: string | null; memb
 export type Candidate = { id: string; name: string; available: boolean; manualAllowed?: boolean; reasons: string[]; issues: Issue[]; revision: number; status: "assigned" | "blocked" | "continuation" | "concurrent" | "available" | "unverified"; label: string; requiresConfiguration?: boolean };
 export type EditFeedback = { hasWarnings: boolean; message: string; issues: Issue[] };
 export type EditPreview = { valid: boolean; revision: number; issues: Issue[]; suggestions: string[] };
-export type Task = { timingMode?: string; timingLabel?: string; concurrent?: boolean; exclusiveSameFlight?: boolean; id: string; flightId: string | null; roleId: string; start: string; end: string; requiredCount: number; lockedMemberIds: string[]; qualifiedMemberIds: string[] };
+export type Task = { supportSelection?: boolean; timingMode?: string; timingLabel?: string; concurrent?: boolean; exclusiveSameFlight?: boolean; id: string; flightId: string | null; roleId: string; start: string; end: string; requiredCount: number; lockedMemberIds: string[]; qualifiedMemberIds: string[] };
 
 export function needsRedWarning(issue: Issue, schedule: Schedule): boolean {
   if (issue.severity === 'warning') return false;

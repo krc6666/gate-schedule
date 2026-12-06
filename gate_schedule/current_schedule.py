@@ -150,6 +150,9 @@ def reconcile_assignments(plan, before):
     from .workspace_document import plan_scenario
     day = plan['day']
     after, _ = plan_scenario(plan)
+    if 'selections' in (plan.get('supportSettings') or {}):
+        from .domain import retained_support_selections
+        plan['supportSettings']['selections'] = retained_support_selections(before, after)
     available = {t.id for t in after.tasks} if after else set()
     members = {m.id for m in after.members} if after else set()
     old_tasks = {t.id: t for t in before.tasks} if before else {}

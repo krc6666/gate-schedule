@@ -267,7 +267,7 @@ def _validate_plan(state, plan_id, plan, ids, *, validate_undo, review_archive):
         plan_id, tuple(ids), tuple(r['roleName'] for r in state['configuration']['roleConfigs']), review_archive)
     undo = plan.get('undoEdit')
     if undo and validate_undo:
-        if type(undo.get("atRevision")) is not int or not 0 <= undo["atRevision"] <= state["revision"] or not isinstance(undo.get("before"), dict) or set(undo["before"]) - {'lastEdit', 'cellNotes'} != {"day", "inputRevision", "draft", "preview", "cellDrafts"}:
+        if type(undo.get("atRevision")) is not int or not 0 <= undo["atRevision"] <= state["revision"] or not isinstance(undo.get("before"), dict) or set(undo["before"]) - {'lastEdit', 'cellNotes', 'supportSettings'} != {"day", "inputRevision", "draft", "preview", "cellDrafts"}:
             raise WorkspaceError("撤销记录无效，原数据保留")
         restored = {k: v for k, v in plan.items() if k != 'lastEdit'}
         restored.update(deepcopy(undo["before"]))

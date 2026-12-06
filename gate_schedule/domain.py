@@ -754,7 +754,7 @@ def validate_support_settings(value):
     """A missing snapshot preserves the pre-support-mode contract."""
     if value is None:
         return None
-    if (not isinstance(value, dict) or set(value) - {'enabled', 'roles', 'allowSameFlightHandoffs'}
+    if (not isinstance(value, dict) or set(value) - {'enabled', 'roles', 'allowSameFlightHandoffs', 'selections'}
             or not {'enabled', 'roles'} <= set(value)
             or type(value['enabled']) is not bool or not isinstance(value['roles'], list)
             or ('allowSameFlightHandoffs' in value and type(value['allowSameFlightHandoffs']) is not bool)):
@@ -768,6 +768,14 @@ def validate_support_settings(value):
         if key in seen:
             raise ValueError('同航班支援岗位不能重复')
         seen.add(key)
+    if 'selections' in value:
+        selections = value['selections']
+        if (not isinstance(selections, dict) or any(
+                not isinstance(task_id, str) or not task_id.strip() or task_id != task_id.strip()
+                or not isinstance(ids, list)
+                or any(not isinstance(identity, str) or not identity.strip() or identity != identity.strip() for identity in ids)
+                or len(ids) != len(set(ids)) for task_id, ids in selections.items())):
+            raise ValueError('支援人选须按实际岗位保存不重复的人员ID列表')
     return value
 
 
@@ -842,6 +850,72 @@ def dedicated_support_retention_issues(scenario, assignments):
     return issues
 
 
+def task_support_flight_ids(scenario, task):
+    """Selected support work belongs to a flight-role pair, including shared work."""
+    settings = scenario.support_settings
+    if not settings or not settings['enabled']:
+        return ()
+    chosen = {(r['flightNo'], r['roleName']) for r in settings['roles']}
+    flights = {f.id: f.flight_no for f in scenario.flights}
+    return tuple(identity for identity in task_flight_ids(task)
+                 if (flights.get(identity), task.role_id) in chosen)
+
+
+def support_selected_member_ids(scenario, task):
+    """None is the legacy/ordinary contract; empty means explicitly unstaffed.
+
+    Existing fixed names are explicit choices too. Never infer choices from an
+    automatic draft, and never turn a choice into a qualification.
+    """
+    settings = scenario.support_settings
+    if not settings or 'selections' not in settings or not task_support_flight_ids(scenario, task):
+        return None
+    return tuple(settings['selections'].get(task.id, task.locked_member_ids))
+
+
+def with_support_selections(scenario, assignments, task_ids):
+    """Apply an explicit human edit on a private scenario, including clearing."""
+    settings = scenario.support_settings
+    if not settings or 'selections' not in settings or not settings['enabled']:
+        return scenario
+    selections = {key: list(ids) for key, ids in settings['selections'].items()}
+    affected = set(task_ids)
+    for task in scenario.tasks:
+        if task.id in affected and task_support_flight_ids(scenario, task):
+            selections[task.id] = list(dict.fromkeys(a.member_id for a in assignments if a.task_id == task.id))
+    return replace(scenario, support_settings={**settings, 'selections': selections})
+
+
+def support_selection_issues(scenario, assignments):
+    issues = []
+    for task in scenario.tasks:
+        selected = support_selected_member_ids(scenario, task)
+        if selected is None:
+            continue
+        actual = {a.member_id for a in assignments if a.task_id == task.id}
+        for identity in actual - set(selected):
+            issues.append(ValidationIssue('support_not_selected',
+                f'支援岗位 {task.id} 安排了未手动指定的人员 {identity}，请在本格选择人员', task.id, identity))
+        for identity in set(selected) - actual:
+            issues.append(ValidationIssue('support_selection_missing',
+                f'支援岗位 {task.id} 未保持指定人员 {identity}，请检查人选或清空该位置', task.id, identity))
+    return issues
+
+
+def retained_support_selections(before, after):
+    """Positional shared IDs may be reused for a different flight or turn."""
+    old_tasks = {t.id: t for t in before.tasks} if before else {}
+    old_flights = {f.id: f.flight_no for f in before.flights} if before else {}
+    new_flights = {f.id: f.flight_no for f in after.flights} if after else {}
+    def identity(task, flights):
+        return (task.role_id, tuple(flights.get(key) for key in task_flight_ids(task)),
+                (task.start, task.end) if task.covered_flight_ids or task.id.startswith('imported-baggage-') else None)
+    unchanged = {t.id for t in after.tasks if t.id in old_tasks
+                 and identity(t, new_flights) == identity(old_tasks[t.id], old_flights)} if after else set()
+    settings = before.support_settings if before else None
+    return {key: list(ids) for key, ids in (settings or {}).get('selections', {}).items() if key in unchanged}
+
+
 def support_group_conflict(scenario, first, second):
     settings = scenario.support_settings
     if not settings or not settings['enabled'] or first.id == second.id:
@@ -854,11 +928,8 @@ def support_group_conflict(scenario, first, second):
     if (a and b and a.group_id == b.group_id and a.rotation_index is not None
             and a.rotation_index == b.rotation_index):
         return None  # Fragments of one shared turn are one actual job.
-    chosen = {(r['flightNo'], r['roleName']) for r in settings['roles']}
-    flights = {f.id: f for f in scenario.flights}
     for source, other in ((first, second), (second, first)):
-        selected = {identity for identity in task_flight_ids(source)
-                    if identity in flights and (flights[identity].flight_no, source.role_id) in chosen}
+        selected = set(task_support_flight_ids(scenario, source))
         if not selected:
             continue
         for start, end, identities in overlapping_flight_groups(scenario):
@@ -892,7 +963,8 @@ def validate_coverage_priorities(items, role_names=None):
 
 def task_automatic_enabled(scenario: Scenario, task: Task) -> bool:
     """Manual baggage turns remain real work when automatic staffing is off."""
-    return task.role_id != '大件行李拦截' or (scenario.work_rules or {}).get('baggageEnabled', True)
+    return (task.role_id != '大件行李拦截' or (scenario.work_rules or {}).get('baggageEnabled', True)
+            or bool(support_selected_member_ids(scenario, task)))
 
 
 def task_coverage_priority(scenario: Scenario, task: Task) -> str:
@@ -2450,7 +2522,9 @@ def flexible_release_pair(scenario, first, second):
 
 def eligible_task_member(scenario, member, task):
     rotation = next((r for r in scenario.rotations if r.task_id == task.id), None)
-    return (member_available(member) and has_task_qualification(member, task)
+    selected = support_selected_member_ids(scenario, task)
+    return ((selected is None or member.id in selected)
+            and member_available(member) and has_task_qualification(member, task)
             and half_rest_period_violation(member, task, scenario) is None
             and member.available_from <= task.start
             and (member.available_until is None or member.available_until >= task.end)

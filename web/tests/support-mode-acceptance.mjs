@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {supportSelectionAcceptance} from './support-selection-acceptance.mjs';
 import {execFileSync} from 'node:child_process';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -9,6 +10,7 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn,label){const end=Date.now()+90000;while(Date.now()<end){if(await fn())return;await delay(80)}throw Error('等待超时：'+label)}
 
 export async function supportModeAcceptance({command,state,evaluate,reload,call}){
+  if(process.env.GATE_TEST_SUPPORT_SELECTION_ONLY==='1')return supportSelectionAcceptance({command,state,evaluate,reload,call});
   const blank=await evaluate(`fetch('/api/groups/A/workspace/backup').then(r=>r.json())`);
   const config=JSON.parse(execFileSync(process.env.GATE_TEST_PYTHON??join(repo,'.venv-local/Scripts/python.exe'),
     ['-X','utf8','-B','-c','import json;from tests.test_support_mode import support_configuration_fixture;print(json.dumps(support_configuration_fixture()))'],{cwd:repo,encoding:'utf8'}));
@@ -141,4 +143,5 @@ export async function supportModeAcceptance({command,state,evaluate,reload,call}
   assert.ok(s.plans[s.selectedPlanId].issues.some(i=>i.code==='support_group_exclusive'));
   await sync();p=await solvePage(false);assert.equal(p.draft.length,2,'关闭支援模式恢复同班合法兼任');
   console.log('KE0166：接机2与支援登机核验同人重复已拦截，人工强塞检出，关闭模式对照通过（合成资料）');
+  await supportSelectionAcceptance({command,state,evaluate,reload,call});
 }

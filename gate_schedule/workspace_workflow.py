@@ -60,6 +60,9 @@ def clear_history(state):
 def prepare_replacement(plan, day, state):
     """Replace current input on its date, retaining the archived snapshot."""
     from .workspace_document import apply_personnel_policy, sync_roster
+    from .workspace_document import plan_scenario
+    from .domain import retained_support_selections
+    before, _ = plan_scenario(plan)
     plan.update(day=deepcopy(day), inputRevision=plan['inputRevision'] + 1, draft=[], preview=None,
                 balanceSettings=deepcopy(state['balanceSettings']),
                 dedicatedSupportThreshold=state['dedicatedSupportThreshold'], dedicatedSupportRetention=True,
@@ -69,6 +72,9 @@ def prepare_replacement(plan, day, state):
         plan.pop(key, None)
     apply_personnel_policy(plan, state)
     sync_roster(plan, state['people'], refresh=False)
+    if 'selections' in (plan.get('supportSettings') or {}):
+        after, _ = plan_scenario(plan)
+        plan['supportSettings']['selections'] = retained_support_selections(before, after)
     if 'cellDrafts' in plan:
         plan['cellDrafts'] = {k: text for k, text in plan['cellDrafts'].items()
                               if k in {c['id'] for c in day['cells']}}

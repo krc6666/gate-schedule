@@ -179,8 +179,10 @@ def validate_scenario(scenario: Scenario) -> list[ValidationIssue]:
 
 def _validate_schedule_rules(scenario: Scenario, assignments: tuple[Assignment, ...]) -> list[ValidationIssue]:
     issues = validate_scenario(scenario)
-    if any(i.code == 'invalid_daily_role_limits' for i in issues):
+    if any(i.code in {'invalid_daily_role_limits', 'invalid_support_settings'} for i in issues):
         return issues
+    from .domain import support_selection_issues
+    issues.extend(support_selection_issues(scenario, assignments))
     issues.extend(minimum_flight_issues(scenario, assignments))
     issues.extend(selected_flight_issues(scenario, assignments))
     from .domain import dedicated_support_retention_issues

@@ -9,6 +9,7 @@ from .validator import validate_scenario
 from .domain import required_flight_members, required_selected_flights
 from .domain import eligible_task_member as _eligible
 from .domain import task_automatic_enabled
+from .domain import support_selected_member_ids
 from .domain import staffing_preference_scopes, staffing_balance_scopes, staffing_concentration_costs
 from .domain import member_available, scarce_role_groups, half_rest_preparation_issues, coverage_task_groups, coverage_order_weights, coverage_shortage_windows, coverage_optimization_groups
 
@@ -244,7 +245,7 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
             model.add(sum(candidates) + missing == task.required_count)
         else:
             model.add(sum(candidates) == task.required_count)
-        for member_id in task.locked_member_ids:
+        for member_id in dict.fromkeys((*task.locked_member_ids, *(support_selected_member_ids(scenario, task) or ()))):
             variable = variables.get((member_id, task.id))
             if variable is None:
                 return SolveResult("INFEASIBLE", diagnostics=(f"任务 {task.id} 的锁定人员 {member_id} 不满足资格或到岗时间",))
@@ -573,8 +574,13 @@ def solve(scenario: Scenario, time_limit_seconds: float = 5, *, allow_partial=Fa
         control.stage("计算人员安排")
         control.attach_solver(solver)
     def assignments_from(reader):
-        return tuple(Assignment(task.id, member.id) for task in scenario.tasks for member in scenario.members
-                     if (member.id, task.id) in variables and reader.value(variables[member.id, task.id]))
+        result = []
+        for task in scenario.tasks:
+            selected = support_selected_member_ids(scenario, task)
+            identities = selected if selected is not None else (member.id for member in scenario.members)
+            result.extend(Assignment(task.id, identity) for identity in identities
+                          if (identity, task.id) in variables and reader.value(variables[identity, task.id]))
+        return tuple(result)
     class Solutions(cp_model.CpSolverSolutionCallback):
         def on_solution_callback(self):
             if control:

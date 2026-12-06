@@ -42,6 +42,7 @@ from .configuration_transfer import prepare_import, prepare_export
 from .configuration_status import generation_context, configuration_status
 from .workspace_workflow import plan_for_date, history_plan_ids, carry_flights, carry_attendance, clear_history, prepare_replacement
 from .domain import COVERAGE_PRIORITIES, task_coverage_priority, single_switch_role_settings
+from .domain import support_selected_member_ids, with_support_selections, support_configuration
 from .domain import template_required_count
 from .domain import task_automatic_enabled
 from .domain import dedicated_support_threshold, validate_daily_role_limits
@@ -86,7 +87,7 @@ def schedule_data(scenario, assignments):
     return {
         "serviceDate": scenario.service_date,
         "flights": [{"id": f.id, "flightNo": f.flight_no, "windowStart": format_minutes(f.window_start), "windowEnd": format_minutes(f.window_end)} for f in flights_by_start(scenario.flights)],
-        "tasks": [{"id": t.id, "flightId": t.flight_id, "roleId": t.role_id, "start": format_minutes(t.start), "end": format_minutes(t.end), "timingMode": t.timing_mode, "timingLabel": task_timing_label(t, scenario), "concurrent": t.concurrent, "exclusiveSameFlight": t.exclusive_same_flight, "requiredCount": t.required_count, "lockedMemberIds": list(t.locked_member_ids), "qualifiedMemberIds": [m.id for m in scenario.members if has_task_qualification(m, t)]} for t in scenario.tasks],
+        "tasks": [{"id": t.id, "flightId": t.flight_id, "roleId": t.role_id, "start": format_minutes(t.start), "end": format_minutes(t.end), "timingMode": t.timing_mode, "timingLabel": task_timing_label(t, scenario), "concurrent": t.concurrent, "exclusiveSameFlight": t.exclusive_same_flight, "requiredCount": t.required_count, "lockedMemberIds": list(t.locked_member_ids), "qualifiedMemberIds": [m.id for m in scenario.members if has_task_qualification(m, t)], "supportSelection": support_selected_member_ids(scenario, t) is not None} for t in scenario.tasks],
         "members": [{"id": m.id, "name": m.name, "status": m.status, "teamLeader": m.team_leader, "halfRest": m.half_rest,
                      **({'workFlightNos': list(m.work_flight_nos)} if m.work_flight_nos is not None else {})} for m in scenario.members],
         "assignments": _assignment_data(assignments),
@@ -242,6 +243,12 @@ class Workbench:
             # caller isolation without Python walking every scalar in WASM.
             plan.update(json.loads(json.dumps(view, ensure_ascii=False)))
             plan.update(json.loads(json.dumps(rule_view, ensure_ascii=False)))
+            if scenario and plan.get('schedule'):
+                picker = replace(scenario, support_settings={
+                    **support_configuration(state.get('supportMode', False), state['flightLibrary']), 'selections': {}})
+                support_ids = {t.id for t in picker.tasks if support_selected_member_ids(picker, t) is not None}
+                for task in plan['schedule']['tasks']:
+                    task['supportSelection'] = task['id'] in support_ids
             flow_scenarios.extend((scenario, work_scene))
             plan['undoAvailable'] = bool(plan.get('undoEdit') and plan['undoEdit']['atRevision'] == state['revision'])
         state['flowRuleRoles'] = flow_rule_roles(
@@ -325,6 +332,7 @@ class Workbench:
         state["configuration"].update(rotationEnabled=settings.enabled, rotationMinutes=settings.interval_minutes, transitionMinutes=transition)
 
     def _save_day_input(self, state, plan, payload):
+        before, _ = plan_scenario(plan)
         day = deepcopy(payload["day"])
         previous_cells = {c['id']: c for c in plan['day']['cells']}
         for cell in day['cells']:
@@ -343,6 +351,10 @@ class Workbench:
         sync_roster(plan, state["people"], refresh=False)
         # Parsing is structural; incomplete business input is retained and shown as draft issues.
         imported_day_from_dict(plan["day"])
+        if 'selections' in (plan.get('supportSettings') or {}):
+            from .domain import retained_support_selections
+            after, _ = plan_scenario(plan)
+            plan['supportSettings']['selections'] = retained_support_selections(before, after)
         plan["inputRevision"] += 1
         plan["draft"] = []
         plan["preview"] = None
@@ -359,7 +371,7 @@ class Workbench:
             raise WorkspaceError("数据版本已更新，请重新读取；当前输入未被覆盖")
         plan = state["plans"].get(plan_id) if plan_id else None
         manual_actions = {"assign", "edit-cell", "edit-slot", "configure-cell", "move-assignment", "clear-position", "clear-draft"}
-        before_edit = {k: deepcopy(plan.get(k, {} if k in {"cellDrafts", "cellNotes"} else None)) for k in ("day", "inputRevision", "draft", "preview", "cellDrafts", "cellNotes")} if plan and action in manual_actions else None
+        before_edit = {k: deepcopy(plan.get(k, {} if k in {"cellDrafts", "cellNotes"} else None)) for k in ("day", "inputRevision", "draft", "preview", "cellDrafts", "cellNotes", "supportSettings")} if plan and action in manual_actions else None
         if before_edit is not None and 'lastEdit' in plan:
             before_edit['lastEdit'] = deepcopy(plan['lastEdit'])
         if action in ('prepare-solve', 'archive-next') and 'supportMode' in payload:
@@ -900,6 +912,11 @@ class Workbench:
                     cell = self._cell(plan, cell_id)
                     if current:
                         affected.update(t.id for t in current.tasks if t.role_id == cell["roleName"] and (t.flight_id == cell["flightId"] or cell["flightId"] in t.covered_flight_ids))
+            if action == 'clear-draft':
+                current, _ = plan_scenario(plan)
+                if current:
+                    affected.update(t.id for t in current.tasks)
+            self._record_support_selections(plan, affected, state)
             plan["undoEdit"] = {"atRevision": expected + 1, "before": before_edit}
             plan["lastEdit"] = {"taskIds": sorted(affected), "cellIds": cell_ids}
         if control:
@@ -944,12 +961,7 @@ class Workbench:
                 plan['inputRevision'] += 1
                 plan['preview'] = None
                 plan.pop('undoEdit', None)
-            support = support_configuration(state.get('supportMode', False), state['flightLibrary'])
-            if ('supportMode' in state or support['roles'] or 'supportSettings' in plan) and plan.get('supportSettings') != support:
-                plan['supportSettings'] = support
-                plan['inputRevision'] += 1
-                plan['preview'] = None
-                plan.pop('undoEdit', None)
+            self._refresh_support_settings(plan, state)
         if state is not None:
             preferences = deepcopy(state.get('handoffPreferences', []))
             if plan['day'].get('flowPreferences') != preferences or 'flowPreferences' not in plan['day']:
@@ -1092,6 +1104,34 @@ class Workbench:
             raise WorkspaceError("岗位格不存在，请重新读取")
         return cell
 
+
+    @staticmethod
+    def _refresh_support_settings(plan, state):
+        from .domain import support_configuration
+        support = support_configuration(state.get('supportMode', False), state['flightLibrary'])
+        previous = plan.get('supportSettings') or {}
+        support['selections'] = deepcopy(previous.get('selections', {}))
+        if ('supportMode' in state or support['roles'] or previous) and previous != support:
+            plan['supportSettings'] = support
+            plan['inputRevision'] += 1
+            plan['preview'] = None
+            plan.pop('undoEdit', None)
+
+    @classmethod
+    def _record_support_selections(cls, plan, task_ids, state=None):
+        scenario, _ = plan_scenario(plan)
+        if scenario and state and state.get('supportMode', False):
+            picker = replace(scenario, support_settings={
+                **support_configuration(True, state['flightLibrary']), 'selections': {}})
+            if any(t.id in task_ids and support_selected_member_ids(picker, t) is not None for t in picker.tasks):
+                cls._refresh_support_settings(plan, state)
+                scenario, _ = plan_scenario(plan)
+        if scenario and scenario.support_settings is not None:
+            updated = with_support_selections(scenario, read_assignments(plan['draft']), task_ids)
+            if updated.support_settings != scenario.support_settings:
+                plan['supportSettings'] = updated.support_settings
+                plan['inputRevision'] += 1
+                plan['preview'] = None
 
     def _edit_cell(self, plan, payload):
         cell = self._cell(plan, payload["cellId"])
@@ -1449,6 +1489,10 @@ class Workbench:
     @staticmethod
     def _candidate_roster(state, plan, scenario, task_id, slot):
         draft = read_assignments(plan["draft"])
+        if state.get('supportMode', False):
+            scenario = replace(scenario, support_settings={
+                **support_configuration(True, state['flightLibrary']),
+                'selections': (scenario.support_settings or {}).get('selections', {})})
         result = []
         options = {option["name"]: option for option in candidate_options(scenario, draft, task_id, slot)}
         for name in plan["day"].get("roster", []):
@@ -1518,6 +1562,12 @@ class Workbench:
             return {"valid": False, "revision": state["revision"], "issues": [{"code":"edit", "message":str(error), "taskId":payload.get("taskId"), "memberId":None, "relatedTaskIds":[]}], "suggestions":name_suggestions(payload.get("text", ""), plan["day"].get("roster", []))}
         scenario, issues = plan_scenario(plan)
         if scenario:
+            affected = {payload['taskId']} if payload.get('taskId') else {
+                t.id for t in scenario.tasks for c in plan['day']['cells']
+                if c['id'] == payload.get('cellId') and t.role_id == c['roleName']
+                and (t.flight_id == c['flightId'] or c['flightId'] in t.covered_flight_ids)}
+            self._record_support_selections(plan, affected, state)
+            scenario, issues = plan_scenario(plan)
             issues += issue_data(scenario, validate_schedule(scenario, read_assignments(plan["draft"])))
         issues += pending_issues(plan)
         return {"valid": bool(scenario and scenario.tasks) and not any(i.get('severity') != 'warning' for i in issues), "revision":state["revision"], "issues":issues, "suggestions":[]}

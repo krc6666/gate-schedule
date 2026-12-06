@@ -1,7 +1,7 @@
 """Contextual manual edits and explanations; legality belongs to validator/domain."""
 from difflib import get_close_matches
 
-from .domain import Assignment, task_candidate_relationship
+from .domain import Assignment, task_candidate_relationship, with_support_selections
 from .validator import validate_schedule
 
 
@@ -49,6 +49,7 @@ def issue_data(scenario, issues):
 
 def slot_issues(scenario, assignments, task_id, slot, member_id):
     trial = replace_slot(scenario, assignments, task_id, slot, member_id)
+    scenario = with_support_selections(scenario, trial, (task_id,))
     from .domain import minimum_flight_issues, selected_flight_issues
     before_idle = {i.member_id for i in minimum_flight_issues(scenario, assignments)}
     before_missing = set(selected_flight_issues(scenario, assignments))

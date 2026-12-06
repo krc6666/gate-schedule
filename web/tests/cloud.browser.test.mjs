@@ -243,7 +243,7 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
     }else await verifyFlightHalfRest({command,state,evaluate,reload});
     if(errors.length)console.error('Browser errors:',JSON.stringify(errors));
     assert.equal(errors.length,0,JSON.stringify(errors));
-    assert.equal(saves,process.env.GATE_TEST_FLIGHT_QUALIFICATIONS_ONLY==='1'?2:process.env.GATE_TEST_SUPPORT_MODE_ONLY==='1'?3:process.env.GATE_TEST_EXCEL_LAYOUT_ONLY==='1'&&process.env.GATE_TEST_CONTINUATION_SNAPSHOT?0:process.env.GATE_TEST_CURRENT_SCHEDULE_ONLY==='1'?3:(process.env.GATE_TEST_EXCEL_LAYOUT_ONLY==='1'||process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TEMPLATE_ONLY==='1'||process.env.GATE_TEST_DUTY_EVENING_ONLY==='1')?2:1,'专项仅按迁移重开步骤保存模拟云端');return;
+    assert.equal(saves,process.env.GATE_TEST_FLIGHT_QUALIFICATIONS_ONLY==='1'?2:process.env.GATE_TEST_SUPPORT_MODE_ONLY==='1'?(process.env.GATE_TEST_SUPPORT_SELECTION_ONLY==='1'?1:4):process.env.GATE_TEST_EXCEL_LAYOUT_ONLY==='1'&&process.env.GATE_TEST_CONTINUATION_SNAPSHOT?0:process.env.GATE_TEST_CURRENT_SCHEDULE_ONLY==='1'?3:(process.env.GATE_TEST_EXCEL_LAYOUT_ONLY==='1'||process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TEMPLATE_ONLY==='1'||process.env.GATE_TEST_DUTY_EVENING_ONLY==='1')?2:1,'专项仅按迁移重开步骤保存模拟云端');return;
   }
   await click('[data-view=rules]');
   for(const width of [1440,390]){

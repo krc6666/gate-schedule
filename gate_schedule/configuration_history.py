@@ -4,6 +4,8 @@ from .priority_statistics import record_date
 
 
 def _remap_members(value, identities, field=None):
+    if field == 'selections':
+        return {task: [identities.get(identity, identity) for identity in ids] for task, ids in value.items()}
     if field in {'memberId', 'dutyMemberId'}:
         return identities.get(value, value)
     if field in {'qualifiedMemberIds', 'lockedMemberIds', 'candidateMemberIds', 'teamLeaderIds', 'dutyMemberIds', 'standbyMemberIds'}:

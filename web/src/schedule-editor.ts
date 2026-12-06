@@ -63,7 +63,7 @@ export class ScheduleEditor {
         event.preventDefault(); document.execCommand("insertText", false, (event.clipboardData?.getData("text/plain") ?? "").replace(/\r?\n/g, " / "));
       }, { signal });
     });
-    this.root.querySelectorAll<HTMLElement>("[data-pick-cell],.schedule-name").forEach(el => el.addEventListener("click", event => {
+    this.root.querySelectorAll<HTMLElement>("[data-pick-cell],.schedule-name,[data-support-pick]").forEach(el => el.addEventListener("click", event => {
       if (this.hooks.context().disabled || this.root.querySelector(".palette-person.selected")) return;
       event.preventDefault(); event.stopPropagation();
       const cell = scheduleActionCell(el);
@@ -73,9 +73,14 @@ export class ScheduleEditor {
       if (ids.length === 1) {
         t.taskId = ids[0];
         const assigned = this.hooks.context().plan.draft.filter(a => a.taskId === ids[0]);
-        t.slot = el.dataset.dragMember ? assigned.findIndex(a => a.memberId === el.dataset.dragMember) : assigned.length;
+        const task = this.hooks.context().plan.schedule!.tasks.find(task => task.id === ids[0])!;
+        t.slot = el.dataset.dragMember ? assigned.findIndex(a => a.memberId === el.dataset.dragMember)
+          : el.hasAttribute('data-support-pick') && task.requiredCount === 1 ? 0 : assigned.length;
       }
       this.open(t);
+    }, { signal }));
+    this.root.querySelectorAll<HTMLElement>('[data-support-pick]').forEach(el => el.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); el.click(); }
     }, { signal }));
     document.addEventListener("pointerdown", event => {
       if (this.popup && !this.popup.contains(event.target as Node) && !this.target?.anchor.contains(event.target as Node)) this.close();
