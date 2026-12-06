@@ -34,6 +34,7 @@ export async function crossGroupCopyAcceptance({state,command,evaluate,reload,ca
   console.log('Cross-group copy: fixture ready');
   await switchGroup('B');
   assert.equal(await evaluate("document.querySelector('#copy-flight-roles').textContent"),'复制岗位配置');
+  assert.equal(await evaluate("document.querySelector('.position-copy-label').textContent"),'本组航班间复制：');
   assert.equal(await evaluate("document.querySelector('#open-cross-group-copy').textContent"),'从其他组复制岗位配置');
   const open=async()=>{await click('#open-cross-group-copy');await until(()=>evaluate('!!document.querySelector("#cross-copy-source-group")'),'独立弹窗');};
   const choose=async()=>{await input('#cross-copy-source-flight','CX937');await input('#cross-copy-target-flight','CX937');};
@@ -42,6 +43,12 @@ export async function crossGroupCopyAcceptance({state,command,evaluate,reload,ca
   assert.equal(await evaluate("document.querySelector('#cross-copy-target-group').textContent"),'B组（当前组）');
   assert.equal(await evaluate("document.querySelector('#cross-copy-source-group').value"),'A');
   assert.equal(await evaluate("document.querySelectorAll('#cross-copy-target-group select').length"),0);
+  await input('#cross-copy-source-flight','CX937');
+  assert.equal(await evaluate("document.querySelector('#cross-copy-target-flight').value"),'CX937','同号目标自动选中');
+  assert.match(await evaluate("document.querySelector('#cross-copy-summary').textContent"),/新增（需选择资质）：跨组新增岗/);
+  assert.equal(await evaluate("document.querySelector('.cross-copy-scope').open"),false);
+  await input('#cross-copy-target-flight','FD573');await input('#cross-copy-source-flight','CX937');
+  assert.equal(await evaluate("document.querySelector('#cross-copy-target-flight').value"),'FD573','保留手选异号目标');
   await choose();const before=await backup();
   await evaluate('window.confirm=()=>false');await click('#confirm-cross-group-copy');assert.deepEqual(await backup(),before);
   await evaluate('window.confirm=()=>true');
@@ -70,6 +77,21 @@ export async function crossGroupCopyAcceptance({state,command,evaluate,reload,ca
     assert.equal(s.flightLibrary.find(f=>f.flightNo==='FD573').roles[0].requiredCount,1);
   };
   await check();
+  assert.equal(await evaluate("document.querySelector('#template-CX937').open"),true,'成功直接展开目标');
+  assert.equal(await evaluate("document.activeElement===document.querySelector('#template-CX937 > summary')"),true,'键盘焦点在目标航班');
+  assert.match(await evaluate("document.querySelector('.app-message').textContent"),/A组 CX937.*B组 CX937.*跨组新增岗.*资质/);
+  assert.match(await evaluate("document.querySelector('#template-CX937 [data-cross-copy-result]').textContent"),/待选择资质.*跨组新增岗/);
+  for(const width of [1440,390]){
+    await call('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:width<600});
+    await evaluate("document.querySelector('#template-CX937').scrollIntoView({block:'start'})");
+    assert.equal(await evaluate("(()=>{const r=document.querySelector('#template-CX937 > summary').getBoundingClientRect();return r.top>=100&&r.bottom<innerHeight})()"),true,'定位标题保持可见');
+    await writeFile(join(directory,`cross-group-result-${width}.png`),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  }
+  await click('[data-copy-qualify]');
+  assert.match(await evaluate("document.querySelector('#dialog-title').textContent"),/CX937.*跨组新增岗.*资质人员/);
+  assert.equal(await evaluate("document.querySelectorAll('[data-qualified-person]:checked').length"),0,'新增岗位快捷入口不自动授予资质');
+  await click('[data-close-dialog]');
+  await call('Emulation.clearDeviceMetricsOverride');
   console.log('Cross-group copy: copied and checked');
   const planId=after.groups.B.selectedPlanId;
   assert.deepEqual(after.groups.B.plans[planId].day,before.groups.B.plans[planId].day,'复制不改当天资料');

@@ -233,7 +233,12 @@ async function run(action: string, payload: unknown = {}, id = plan()?.id ?? nul
     if (action === "adjust-priority-count") message = "累计次数已修正，原历史保留；下次重新排班使用最新次数。";
     if (action === "save-handoff-preferences") message = "接续兼职设置已保存，重新排班后生效；当前安排保留。";
     if (["save-flight-qualification", "save-flight-template", "add-template-role", "copy-flight-roles"].includes(action)) message = "航班岗位配置已保存，新一天自动沿用。本日需点“重新排班 → 载入最新岗位配置”再确认；原班表保留。新岗位请设置人数、工作环节及资质。";
-    if (action === 'copy-other-group-flight-roles') message = `已复制到${activeGroup}组所选航班；同名岗位资质保留，新加入本航班的岗位请勾选资质。当天使用新设置需点“重新排班 → 载入最新岗位配置”；已有班表保留。`;
+    if (action === 'copy-other-group-flight-roles') {
+      const copied = payload as {sourceGroup: string; sourceNo: string; targetNo: string};
+      const target = state.flightLibrary.find(f=>f.flightNo === copied.targetNo);
+      const unqualified = target?.roles?.filter(r=>target.roleNames?.includes(r.roleName) && r.qualifiedMemberIds?.length === 0).map(r=>r.roleName) ?? [];
+      message = `已将${copied.sourceGroup}组 ${copied.sourceNo} 的岗位配置复制到${activeGroup}组 ${copied.targetNo}。${unqualified.length ? `请为“${unqualified.join('、')}”选择资质人员。` : '本组同名岗位资质已保留。'}已有班表保留，当天使用新设置请在重新排班时载入最新岗位配置。`;
+    }
     if (["create-flight-template", "edit-flight-template"].includes(action)) message = "航班模板已保存，航班计划可勾选使用。星期预设及长期设置已同步；已有当天计划和正式历史保留原记录。";
     if (action === "save-display-preferences") message = "表格设置已保存，并随完整配置导出。";
     if (action === "edit-cell" && dialog?.kind === "assignment") dialog.fields = {};
@@ -786,7 +791,7 @@ function bindDialog(): void {
   const close = () => { dialog = null; dialogError = ""; render(); };
   root.querySelectorAll<HTMLButtonElement>("[data-close-dialog]").forEach(b => b.onclick = close);
   element.oncancel = event => { if (busy) event.preventDefault(); else { event.preventDefault(); close(); } };
-  if (dialog!.kind === 'cross-group-copy') bindCrossGroupCopy(root, dialog as CrossGroupCopy, run);
+  if (dialog!.kind === 'cross-group-copy') bindCrossGroupCopy(root, dialog as CrossGroupCopy, state, run);
   if (dialog!.kind === "prepare") {
     const d = dialog as Extract<Dialog, { kind: "prepare" }>;
     const dutyConfirmation=bindPreparationDuty(root,state,d);

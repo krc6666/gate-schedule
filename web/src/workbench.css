@@ -329,6 +329,14 @@
 .forbidden-exception-error { color:#ad2831; }
 .position-copy-controls { display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:16px;font-size:13px; }
 .position-copy-controls select { width:150px;max-width:100%; }
+.cross-copy-preview { margin:16px 0;padding:12px 14px;background:var(--surface,#f8fafc);border:1px solid var(--border);border-radius:6px;font-size:13px;overflow-wrap:anywhere; }
+.cross-copy-preview p { margin:8px 0 0; }
+.cross-copy-preview .section-note { margin:0; }
+.cross-copy-scope { font-size:13px;margin-top:12px; }
+.cross-copy-scope summary { cursor:pointer; }
+.cross-copy-followup { margin:12px 14px;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:#f8fafc;font-size:13px;overflow-wrap:anywhere; }
+.cross-copy-followup .button-row { margin-top:8px; }
+.position-rule-group { scroll-margin-top:150px; }
 .position-copy-label { font-weight:600; }
 #copy-positions-status { color:var(--muted);font-size:12px; }
 .support-mode-switch { display:inline-flex;align-items:center;gap:6px;margin:0;padding:4px 8px;border:1px solid #c9dcec;border-radius:5px;background:#f5faff;color:#2f5f89;font-size:12px;font-weight:650;white-space:nowrap;cursor:pointer; }
