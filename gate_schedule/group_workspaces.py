@@ -150,6 +150,57 @@ class GroupWorkspaces:
     def workbench(self, group):
         return self._workbenches[check_group(group)]
 
+    def role_copy_sources(self, target_group):
+        check_group(target_group)
+        allowed = {g['id'] for g in self.info()['groups']}
+        if target_group not in allowed:
+            raise WorkspaceError('账号无权操作这个班组')
+        root = self._load()
+        return {'groups': [
+            {'id': g, 'name': f'{g}组', 'revision': root['groups'][g]['revision'],
+             'flights': [{'flightNo': f['flightNo'], 'roleNames': list(f['roleNames'])}
+                         for f in normalize_document(_project(root['groups'][g], root['shared']))['flightLibrary']]}
+            for g in GROUPS if g != target_group and g in allowed]}
+
+    def copy_flight_roles(self, target_group, expected, payload):
+        check_group(target_group)
+        source_group = check_group(payload.get('sourceGroup'))
+        allowed = {g['id'] for g in self.info()['groups']}
+        if source_group == target_group:
+            raise WorkspaceError('跨组复制请选择其他班组；本组复制请使用原入口')
+        if not {source_group, target_group} <= allowed:
+            raise WorkspaceError('账号无权读取来源班组或修改目标班组')
+        source_revision = payload.get('expectedSourceRevision')
+        if type(expected) is not int or type(source_revision) is not int:
+            raise WorkspaceError('来源或目标版本缺失，请关闭后重新打开复制窗口')
+        for _ in range(5):
+            root = self._load()
+            if root['groups'][source_group]['revision'] != source_revision:
+                raise WorkspaceError('来源组配置已更新，请关闭后重新打开复制窗口再核对；目标配置保持')
+            if root['groups'][target_group]['revision'] != expected:
+                raise WorkspaceError('目标组配置已更新，请重新读取后再复制；原配置保持')
+            root_revision = root['revision']
+            source = normalize_document(_project(root['groups'][source_group], root['shared']))
+            target = normalize_document(_project(root['groups'][target_group], root['shared']))
+            from .flight_configuration import copy_group_role_settings
+            copy_group_role_settings(source, target, payload.get('sourceNo'), payload.get('targetNo'))
+            # This explicit copy changes maintained configuration only. Mark
+            # the new baseline without applying it to existing daily inputs;
+            # users can explicitly load the new settings in preparation.
+            from .current_schedule import current_by_date, remember_templates
+            for plan in current_by_date(target).values():
+                remember_templates(target, plan)
+            target = normalize_document(target)
+            target['revision'] = expected + 1
+            root['groups'][target_group] = target
+            try:
+                self._save(root)
+                return self.workbench(target_group).snapshot()
+            except ValueError:
+                if self._load()['revision'] == root_revision:
+                    raise
+        raise WorkspaceError('班组资料正在更新，请稍后重试；原配置保持')
+
     def info(self):
         root = self._load()
         return {'activeGroupId': root['activeGroupId'],

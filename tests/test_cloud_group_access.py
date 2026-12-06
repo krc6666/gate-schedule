@@ -42,6 +42,19 @@ class CloudGroupAccessTests(unittest.TestCase):
         self.assertEqual(self.call('/api/groups/select', 'POST', {'groupId': 'B'})[0], 422)
         self.assertEqual(self.documents['group-workspaces-v1']['groups']['B']['people'], [])
 
+    def test_cross_group_copy_does_not_read_placeholder_or_bypass_permissions(self):
+        status, sources, after = self.call('/api/groups/A/workspace/role-copy-sources')
+        self.assertEqual(200, status)
+        self.assertEqual({'groups': []}, sources)
+        self.assertEqual(self.documents, after)
+        state = self.documents['group-workspaces-v1']['groups']['A']
+        flight = state['flightLibrary'][0]['flightNo']
+        status, _, after = self.call('/api/groups/A/workspace/command', 'POST', {
+            'expectedRevision': state['revision'], 'action': 'copy-other-group-flight-roles',
+            'payload': {'sourceGroup': 'B', 'sourceNo': flight, 'targetNo': flight, 'expectedSourceRevision': 0}})
+        self.assertIn(status, (409, 422))
+        self.assertEqual(self.documents, after)
+
     def test_backup_is_single_group_and_template_cannot_indirectly_write_b(self):
         status, backup, _ = self.call('/api/groups/A/workspace/backup')
         self.assertEqual(status, 200)

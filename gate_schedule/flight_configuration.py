@@ -226,6 +226,43 @@ def template_qualification_ids(state, flight, role_name):
                                          if not p.get('deleted') and role_name in p['eligibleRoleNames']])
 
 
+def copy_group_role_settings(source_state, target_state, source_no, target_no):
+    """Copy one flight's settings, preserving only the target's qualifications.
+
+    Group authorization, revision checks and atomic persistence belong to the
+    group workspace. Shared flight identity/time and generic rules stay local.
+    """
+    from .workspace_document import role_configuration
+    source = next((f for f in source_state['flightLibrary'] if f['flightNo'] == source_no), None)
+    target = next((f for f in target_state['flightLibrary'] if f['flightNo'] == target_no), None)
+    if source is None or target is None:
+        raise ValueError('请选择有效的来源航班和目标航班；原配置保持')
+    configs = {r['roleName']: role_configuration(r) for r in source_state['configuration']['roleConfigs']}
+    target_names = set(target['roleNames'])
+    target_configs = {r['roleName']: r for r in target_state['configuration']['roleConfigs']}
+    rules = {r['roleName']: r for r in source.get('roles', [])}
+    copied = []
+    for name in source['roleNames']:
+        config = configs[name]
+        if name not in target_configs:
+            added = {k: deepcopy(config[k]) for k in ('roleName', 'requiredCount', 'workMode', 'concurrent') if k in config}
+            target_state['configuration']['roleConfigs'].append(added)
+            target_configs[name] = added
+        role = deepcopy(rules.get(name, {'roleName': name}))
+        # Resolve source defaults now: a different target-group default must
+        # not silently change the copied count or work phase.
+        if role.get('requiredCount') is None:
+            role['requiredCount'] = config['requiredCount']
+        if role['requiredCount'] is None and target_configs[name].get('requiredCount') is not None:
+            raise ValueError(f'来源航班“{source_no}”的“{name}”人数尚未设置，请先设置人数再复制；目标配置保持')
+        if role.get('workModeOverride') is None:
+            role['workModeOverride'] = config['workMode']
+        role['qualifiedMemberIds'] = list(template_qualification_ids(target_state, target, name)) if name in target_names else []
+        copied.append(role)
+    target['roleNames'] = list(source['roleNames'])
+    target['roles'] = copied
+
+
 def apply_day_qualifications(state, day):
     """Explicit refresh takes a name snapshot; saved/formal days stay untouched."""
     templates = {f['flightNo']: f for f in state['flightLibrary']}

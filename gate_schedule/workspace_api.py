@@ -89,6 +89,15 @@ def _attach_scoped_workspace(app, database_path, groups, group_id, recovery_erro
             return JSONResponse(status_code=503, content={"recoveryRequired": True, "message": f"数据需要恢复，原文件保持不变：{recovery_error}"})
         return workspace.snapshot()
 
+    @app.get('/workspace/role-copy-sources')
+    def role_copy_sources():
+        if workspace is None:
+            raise HTTPException(503, '请先恢复数据')
+        try:
+            return groups.role_copy_sources(group_id)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
     @app.get("/priority-statistics")
     def get_priority_statistics(month: str | None = None):
         if workspace is None:
@@ -145,6 +154,8 @@ def _attach_scoped_workspace(app, database_path, groups, group_id, recovery_erro
                 return JSONResponse(status_code=409, content={"detail": "页面版本已更新，请先保留未保存内容，再按 Ctrl+F5 刷新，核对航班范围和重点岗位后保存；本次未保存，原配置和班表保留"})
             if data['action'] == 'import-complete-configuration' and data.get('payload', {}).get('groupTransfer') is not None:
                 return await execute_task(groups.import_configuration, group_id, data['expectedRevision'], data['payload'])
+            if data['action'] == 'copy-other-group-flight-roles':
+                return await execute_task(groups.copy_flight_roles, group_id, data['expectedRevision'], data.get('payload', {}))
             return await execute_task(workspace.execute, data["expectedRevision"], data["action"], data.get("payload", {}), data.get("planId"))
         except WorkspaceError as error:
             return JSONResponse(status_code=409, content={"detail": str(error)})

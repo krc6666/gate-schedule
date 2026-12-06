@@ -42,6 +42,7 @@ const commandEffects: Record<string, CommandEffect> = {
   "create-flight-template": { closeDialog: true },
   "edit-flight-template": { closeDialog: true },
   "copy-flight-roles": { closeDialog: true },
+  "copy-other-group-flight-roles": { closeDialog: true },
   "save-person": { closeDialog: true },
   "import-qualifications": { closeDialog: true },
   "move-assignment": { closeDialog: true },

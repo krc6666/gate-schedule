@@ -12,6 +12,7 @@ import { runSchedule } from "./schedule-run";
 import { supportModeSetting } from './support-mode';
 import { flightGrid, flightHeader, sharedBaggageGroups } from "./schedule-layout";
 import { bindTemplateConfig, templateForm, flightLibraryHtml } from "./template-config";
+import {crossGroupCopyBody, bindCrossGroupCopy, type CrossGroupCopy, type RoleCopySource} from './cross-group-role-copy';
 import { bindWorkRules } from "./work-rules";
 import { bindHandoffPreferences } from "./handoff-preferences";
 import { weeklyFlightsHtml, bindWeeklyFlights } from "./weekly-flights";
@@ -29,7 +30,7 @@ import { configPage, flightsPage, rulesPage, historyPage, modal } from "./workbe
 
 type Section = "config" | "flights" | "schedule" | "rules" | "statistics" | "history";
 type DragSource = { memberId: string; taskIds: string[]; cellId?: string; planId: string; revision: number };
-type Dialog = ({ kind: "prepare" } & Preparation | { kind: "template"; flightNo?: string } | { kind: "move"; source: DragSource; targetIds: string[]; targetMember?: string; targetCellId?: string } | { kind: "cell-settings"; cellId: string } | { kind: "assignment"; role: string; column: string; taskIds?: string[] } | { kind: "complete-configuration"; preview: CompleteConfigurationImport } | { kind: "person"; personId: string | null } | { kind: "role" } | { kind: "flight" } | { kind: "qualification-import"; preview: QualificationImport } | { kind: "qualification"; role: string; flightNo?: string; cellId?: string; scope: "base" | "day"; selected: Set<string> }) & { fields?: Record<string, string | boolean> };
+type Dialog = (CrossGroupCopy | { kind: "prepare" } & Preparation | { kind: "template"; flightNo?: string } | { kind: "move"; source: DragSource; targetIds: string[]; targetMember?: string; targetCellId?: string } | { kind: "cell-settings"; cellId: string } | { kind: "assignment"; role: string; column: string; taskIds?: string[] } | { kind: "complete-configuration"; preview: CompleteConfigurationImport } | { kind: "person"; personId: string | null } | { kind: "role" } | { kind: "flight" } | { kind: "qualification-import"; preview: QualificationImport } | { kind: "qualification"; role: string; flightNo?: string; cellId?: string; scope: "base" | "day"; selected: Set<string> }) & { fields?: Record<string, string | boolean> };
 const root = document.querySelector<HTMLDivElement>("#app")!;
 let state: State;
 let activeGroup: "A" | "B" = "A";
@@ -232,6 +233,7 @@ async function run(action: string, payload: unknown = {}, id = plan()?.id ?? nul
     if (action === "adjust-priority-count") message = "累计次数已修正，原历史保留；下次重新排班使用最新次数。";
     if (action === "save-handoff-preferences") message = "接续兼职设置已保存，重新排班后生效；当前安排保留。";
     if (["save-flight-qualification", "save-flight-template", "add-template-role", "copy-flight-roles"].includes(action)) message = "航班岗位配置已保存，新一天自动沿用。本日需点“重新排班 → 载入最新岗位配置”再确认；原班表保留。新岗位请设置人数、工作环节及资质。";
+    if (action === 'copy-other-group-flight-roles') message = `已复制到${activeGroup}组所选航班；同名岗位资质保留，新加入本航班的岗位请勾选资质。当天使用新设置需点“重新排班 → 载入最新岗位配置”；已有班表保留。`;
     if (["create-flight-template", "edit-flight-template"].includes(action)) message = "航班模板已保存，航班计划可勾选使用。星期预设及长期设置已同步；已有当天计划和正式历史保留原记录。";
     if (action === "save-display-preferences") message = "表格设置已保存，并随完整配置导出。";
     if (action === "edit-cell" && dialog?.kind === "assignment") dialog.fields = {};
@@ -492,6 +494,19 @@ function bindConfig(): void {
   });
   bindTemplateConfig(root, templateEdits.view(state), run, {draft:edits.roleTimings,changed:updateSaveStatus,save:()=>edits.save("timings")},
     (flightNo, role) => templateEdits.add(flightNo, role));
+  const crossCopy = root.querySelector<HTMLButtonElement>('#open-cross-group-copy');
+  if (crossCopy) crossCopy.onclick = async () => {
+    if (busy || !await canLeave()) return;
+    const targetGroup = activeGroup;
+    busy = true; markBusy(); dialogError = '';
+    try {
+      const response = await groupFetch(`/api/groups/${targetGroup}/workspace/role-copy-sources`);
+      const sources: {groups: RoleCopySource[]; detail?: string} = await response.json();
+      if (!response.ok) throw new Error(sources.detail ?? '读取其他组岗位配置失败，请重试');
+      dialog = {kind: 'cross-group-copy', targetGroup, sources: sources.groups};
+    } catch (error) { message = error instanceof Error ? error.message : '读取其他组岗位配置失败，请重试'; warningMessage = true; }
+    finally { busy = false; render(); }
+  };
   root.querySelector<HTMLInputElement>("#import-complete-configuration")!.onchange = async event => {
     const file = (event.target as HTMLInputElement).files?.[0];
     if (busy || !file || !await canLeave()) return;
@@ -700,6 +715,7 @@ async function exportPlan(id: string): Promise<void> {
   catch (error) { message = String(error); render(); }
 }
 function dialogHtml(d: Dialog): string {
+  if (d.kind === 'cross-group-copy') return modal('从其他组复制岗位配置', crossGroupCopyBody(d, state), `<button id="confirm-cross-group-copy" class="btn btn-primary" disabled>复制到${d.targetGroup}组</button>`);
   if (d.kind === "template") return modal(d.flightNo ? "编辑航班模板" : "新增航班模板", templateForm(state.flightLibrary.find(f=>f.flightNo===d.flightNo)), '<button id="save-flight-template" class="btn btn-primary">保存</button>');
   if (d.kind === "prepare") {
     const archive = d.mode === "archive";
@@ -770,6 +786,7 @@ function bindDialog(): void {
   const close = () => { dialog = null; dialogError = ""; render(); };
   root.querySelectorAll<HTMLButtonElement>("[data-close-dialog]").forEach(b => b.onclick = close);
   element.oncancel = event => { if (busy) event.preventDefault(); else { event.preventDefault(); close(); } };
+  if (dialog!.kind === 'cross-group-copy') bindCrossGroupCopy(root, dialog as CrossGroupCopy, run);
   if (dialog!.kind === "prepare") {
     const d = dialog as Extract<Dialog, { kind: "prepare" }>;
     const dutyConfirmation=bindPreparationDuty(root,state,d);
