@@ -37,7 +37,7 @@ export async function scheduleInspectionAcceptance({state,command,evaluate,reloa
   const snapshot=await evaluate("fetch('/api/groups/A/workspace/backup').then(r=>r.json())");
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
   // 明确模拟桌面悬停能力，不依赖运行机器是否连接实体输入设备。
-  await call('Emulation.setEmulatedMedia',{features:[{name:'hover',value:'hover'},{name:'pointer',value:'fine'}]});
+  await call('Emulation.setTouchEmulationEnabled',{enabled:false});
   assert.equal(await evaluate('matchMedia("(hover: hover)").matches'),true,'本专项使用支持悬停的桌面鼠标环境');
   const selector='[data-cell-id="c3-0"]';
   const point=await evaluate(`(async()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:'center',inline:'center',behavior:'instant'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
@@ -51,7 +51,6 @@ export async function scheduleInspectionAcceptance({state,command,evaluate,reloa
   await writeFile(join(directory,'schedule-inspection-hover.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});
   assert.equal((await tip()).visible,'hidden','移开立即隐藏');
-  await call('Emulation.setEmulatedMedia',{features:[]});
   assert.deepEqual(await evaluate("fetch('/api/groups/A/workspace/backup').then(r=>r.json())"),snapshot,'查看人数/悬停不修改资料');
   for(const width of [1440,390]){
     await call('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:false});
