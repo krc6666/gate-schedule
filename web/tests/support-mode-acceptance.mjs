@@ -143,5 +143,25 @@ export async function supportModeAcceptance({command,state,evaluate,reload,call}
   assert.ok(s.plans[s.selectedPlanId].issues.some(i=>i.code==='support_group_exclusive'));
   await sync();p=await solvePage(false);assert.equal(p.draft.length,2,'关闭支援模式恢复同班合法兼任');
   console.log('KE0166：接机2与支援登机核验同人重复已拦截，人工强塞检出，关闭模式对照通过（合成资料）');
+  const priorityConfig=JSON.parse(execFileSync(process.env.GATE_TEST_PYTHON??join(repo,'.venv-local/Scripts/python.exe'),
+    ['-X','utf8','-B','-c','import json;from tests.test_support_coverage import support_priority_configuration;print(json.dumps(support_priority_configuration()))'],{cwd:repo,encoding:'utf8'}));
+  s=await command('A','import-complete-configuration',priorityConfig);
+  await sync();p=await solvePage();
+  assert.deepEqual(p.schedule.tasks.filter(t=>p.draft.some(a=>a.taskId===t.id)).map(t=>t.roleId),['接机2'],'未手选的支援岗留空，普通岗仍自动安排');
+  const supportTask=p.schedule.tasks.find(t=>t.roleId==='登机核验');
+  s=await state('A');
+  await command('A','edit-slot',{taskId:supportTask.id,slot:0,memberId:s.people.find(m=>m.name==='黄潇蒙').id},s.selectedPlanId);
+  await sync();p=await solvePage();
+  const staffed=p.schedule.tasks.filter(t=>p.draft.some(a=>a.taskId===t.id));
+  assert.deepEqual(staffed.map(t=>t.roleId),['登机核验'],'逐格指定后支援核验保持所选人员');
+  assert.ok(p.schedule.tasks.every(t=>!t.lockedMemberIds.length),'优先级验收不能通过固定人选掩盖竞争');
+  assert.ok(p.issues.some(i=>i.code==='coverage_shortfall'),'普通岗实际缺口仍显示');
+  await writeFile(join(repo,'.tmp','support-priority-unfixed.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  s=await command('A','archive-only',{},(await state('A')).selectedPlanId);
+  const priorityFormal=structuredClone(s.plans[s.selectedPlanId].adopted);
+  await sync();p=await solvePage(false);
+  assert.equal(p.draft.length,2,'关闭模式后同人可恢复合法流动，不强行保留支援优先');
+  assert.deepEqual((await state('A')).plans[(await state('A')).selectedPlanId].adopted,priorityFormal,'重新排班不追改原正式');
+  console.log('未固定人员的支援优先：早结束CX接机与KE核验真实竞争、先排KE支援、缺口显示、关闭及旧正式保护通过（合成资料）');
   await supportSelectionAcceptance({command,state,evaluate,reload,call});
 }

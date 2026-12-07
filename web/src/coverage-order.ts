@@ -8,7 +8,7 @@ function tierRoles(state: State, balance: BalanceSettings, tier: CoveragePriorit
 export function coverageOrderHtml(state: State): string {
   const balance = state.balanceSettings;
   const order = balance.coverageRoleOrder ?? [];
-  return `<h4>同档保岗顺序</h4><p class="section-note">同一档里越靠前，缺人时越倾向保留。先满足原有专岗、航班先后和三档覆盖目标，再参考这个软顺序；不保证严格逐岗排满，也不豁免资格、固定、半休或冲突。当前班组所有航班共用，A/B各自保存。点击“启用本档排序”后上下移动，最后点“保存配置”，重新排班生效。</p>${(['protect', 'normal', 'leave-empty'] as const).map(tier => {
+  return `<h4>同档保岗顺序</h4><p class="section-note">同一档里越靠前，缺人时越倾向保留。支援模式开启时，先安排已勾选的非留空支援岗，支援岗之间先比较档位，再按本顺序取舍；其他岗位先满足原有专岗、航班先后和三档覆盖目标，再参考这个软顺序。不保证人手不足时排满，也不豁免资格、固定、半休或冲突。当前班组所有航班共用，A/B各自保存。点击“启用本档排序”后上下移动，最后点“保存配置”，重新排班生效。</p>${(['protect', 'normal', 'leave-empty'] as const).map(tier => {
     const roles = tierRoles(state, balance, tier);
     if (!roles.length) return '';
     const listed = order.filter(role => roles.includes(role));

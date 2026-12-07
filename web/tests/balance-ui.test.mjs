@@ -248,7 +248,8 @@ test('规则保存与重点次数：真实页面、累计修正、切月隔离�
   await click('[data-view=statistics]');await until(()=>evaluate('!!document.querySelector(".priority-count-detail")'),'重点次数展示');
   await change('#priority-statistics-month','');
   assert.equal(await evaluate('document.querySelector("#priority-statistics-month").value'),'2026-08','清空月份时恢复当前统计月，避免空月份下误改旧月');
-  assert.equal(await evaluate('document.querySelectorAll(".nav-item[data-view]").length'),6);
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".nav-item[data-view]:not([data-view=help])"),e=>e.dataset.view)'),['config','flights','schedule','rules','statistics','history']);
+  assert.equal(await evaluate('document.querySelectorAll(".nav-item[data-view=help]").length'),1,'独立使用说明入口');
   assert.match(await evaluate('document.querySelector("#priority-statistics-root").textContent'),/班表 3.*修正 \+2/);
   assert.equal(await evaluate('document.querySelector(".priority-statistics-toolbar").contains(document.querySelector("#priority-statistics-month"))'),true,'月份和筛选集中到值机式右侧工具栏');
   assert.equal(await evaluate('getComputedStyle(document.querySelector(".priority-count-detail summary")).borderBottomStyle'),'dotted','次数使用值机的深色虚线入口');

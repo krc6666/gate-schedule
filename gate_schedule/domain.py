@@ -1003,10 +1003,11 @@ def coverage_signature(scenario: Scenario, assignments) -> tuple[int, ...]:
 
 
 def coverage_task_groups(scenario: Scenario) -> tuple[tuple[Task, ...], ...]:
-    """Dedicated coverage first, then flight end, then maintained role priority.
+    """Selected support coverage/order first, then dedicated/flight-end coverage.
 
     Shared rotation segments represent one position even across flight columns.
     Flight envelopes determine urgency; a task's precise end cannot reorder its flight.
+    Explicit leave-empty policy remains outside the support promotion.
     """
     ends = {f.id: f.window_end for f in scenario.flights}
     by_end = {}
@@ -1015,8 +1016,26 @@ def coverage_task_groups(scenario: Scenario) -> tuple[tuple[Task, ...], ...]:
             continue
         end = min((ends[f] for f in task_flight_ids(task)), default=task.end)
         by_end.setdefault(end, []).append(task)
+    groups = []
+    support = tuple(t for t in scenario.tasks
+                    if task_automatic_enabled(scenario, t) and task_support_flight_ids(scenario, t))
+    weights = coverage_order_weights(scenario)
+    for priority in COVERAGE_PRIORITIES:
+        if priority == 'leave-empty':
+            continue
+        tier = tuple(t for t in support if task_coverage_priority(scenario, t) == priority)
+        if not tier:
+            continue
+        groups.append(tier)
+        # Keep as many support positions as possible, then keep the maintained
+        # role order within that tier, before staffing ordinary flight work.
+        for weight in sorted({weights.get(t.role_id, 0) for t in tier}, reverse=True):
+            ordered = tuple(t for t in tier if weights.get(t.role_id, 0) == weight)
+            if weight and ordered != tier:
+                groups.append(ordered)
     dedicated = tuple(t for t in scenario.tasks if t.exclusive_same_flight and task_automatic_enabled(scenario, t))
-    groups = [dedicated] if dedicated else []
+    if dedicated:
+        groups.append(dedicated)
     for end in sorted(by_end):
         for priority in COVERAGE_PRIORITIES:
             group = tuple(t for t in by_end[end] if task_coverage_priority(scenario, t) == priority)

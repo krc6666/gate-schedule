@@ -1,0 +1,25 @@
+.settings-help { max-width: 1100px; margin: 0 auto; }
+.help-intro p { line-height: 1.8; }
+.help-toolbar { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; padding: 16px; background: var(--bg-card, #fff); border: 1px solid var(--border-color, #dce3ed); border-radius: 12px; }
+.help-toolbar label { display: grid; gap: 6px; min-width: 0; }
+.help-toolbar label:first-child { flex: 1 1 280px; }
+.help-toolbar input, .help-toolbar select { width: 100%; min-height: 42px; box-sizing: border-box; }
+.help-entry { margin: 12px 0; border: 1px solid var(--border-color, #dce3ed); border-radius: 12px; background: var(--bg-card, #fff); overflow-wrap: anywhere; }
+.help-entry summary { cursor: pointer; padding: 18px; line-height: 1.6; }
+.help-entry summary strong { margin-right: 12px; }
+.help-entry summary span { display: inline-block; color: #526479; font-size: 13px; }
+.help-entry-body { padding: 0 18px 18px; }
+.help-entry dl { margin: 0; }
+.help-entry dl > div { padding: 12px 0; border-top: 1px solid #edf0f5; }
+.help-entry dt { font-weight: 600; color: #344b69; margin-bottom: 6px; }
+.help-entry dd { margin: 0; line-height: 1.9; color: #26384f; }
+.settings-help mark { background: #fff0ad; color: inherit; padding: 0 1px; }
+.help-empty { padding: 24px; background: #fff; border-radius: 12px; line-height: 1.8; }
+.help-entry summary:focus-visible { outline: 2px solid #2563eb; outline-offset: -3px; }
+@media (max-width: 600px) {
+  .help-toolbar { gap: 12px; padding: 12px; }
+  .help-toolbar label { flex: 1 1 100%; }
+  .help-entry summary { padding: 14px; }
+  .help-entry summary span { display: block; margin-left: 16px; }
+  .help-entry-body { padding: 0 14px 14px; }
+}

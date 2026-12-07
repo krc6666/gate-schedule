@@ -131,9 +131,16 @@ test('多账号真实页面＋PostgreSQL：跨组并行、管理员撞车、越�
  assert.equal(await applicant.evaluate("document.querySelectorAll('[contenteditable=true]').length"),0);
  assert.equal((await applicant.api('/api/groups/A/workspace')).status,403);
  const viewerBefore=await groupDocs(),writeCount=writes.length;
- for(const view of ['configuration','flights','schedule','rules','statistics','history','schedule']){
+ for(const view of ['configuration','flights','schedule','rules','help','statistics','history','schedule']){
   await applicant.click(`[data-readonly-view=${view}]`);
   assert.equal(await applicant.evaluate("document.querySelector('#readonly-content').textContent.length>0"),true);
+  if(view==='help'){
+   await applicant.evaluate("(()=>{const e=document.querySelector('#help-search');e.value='支援';e.dispatchEvent(new Event('input',{bubbles:true}))})()");
+   assert.equal(await applicant.evaluate("!!document.querySelector('#help-support')"),true);
+   await applicant.click('#help-support summary');
+   assert.match(await applicant.evaluate("document.querySelector('#help-support').textContent"),/未选位置留缺岗/);
+   assert.equal(await applicant.evaluate("document.querySelectorAll('#readonly-content [contenteditable=true], #save-rules').length"),0);
+  }
  }
  assert.equal((await applicant.api('/api/groups/B/workspace/command',{expectedRevision:0,action:'save-person',payload:{}})).status,403);
  assert.equal((await applicant.api('/api/groups/B/workspace/runs',{expectedRevision:0,action:'solve'})).status,403);

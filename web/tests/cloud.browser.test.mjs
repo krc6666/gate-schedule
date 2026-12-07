@@ -1,3 +1,4 @@
+import {settingsHelpAcceptance} from './settings-help-acceptance.mjs';
 import {crossGroupCopyAcceptance} from './cross-group-copy-acceptance.mjs';
 import {preparationConfirmationAcceptance} from './preparation-confirmation-acceptance.mjs';
 import {flightQualificationsAcceptance} from './flight-qualifications-acceptance.mjs';
@@ -171,6 +172,11 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
   // Keep the familiar entry name visible while its editor is collapsed.
   // This exercises the actual dev.py entry when GATE_TEST_CLOUD_DEV=1.
   const beforeRuleNavigation=await evaluate('fetch("/api/groups/A/workspace/backup").then(r=>r.json())');
+  if(process.env.GATE_TEST_SETTINGS_HELP_ONLY==='1'){
+    await settingsHelpAcceptance({evaluate,click,value,until,call,directory,login,released:()=>holder===''});
+    assert.equal(saves,0,'使用说明不保存模拟云资料');
+    assert.equal(errors.length,0,JSON.stringify(errors));return;
+  }
   if(process.env.GATE_TEST_CROSS_GROUP_COPY_ONLY==='1'||process.env.GATE_TEST_PREPARATION_CONFIRMATION_ONLY==='1'||process.env.GATE_TEST_FLIGHT_QUALIFICATIONS_ONLY==='1'||process.env.GATE_TEST_COMPACT_WORK_ONLY==='1'||process.env.GATE_TEST_STAFFING_GENERAL_ONLY==='1'||process.env.GATE_TEST_STAFFING_PREFERENCES_ONLY==='1'||process.env.GATE_TEST_STAFF_SUMMARY_ONLY==='1'||process.env.GATE_TEST_BAGGAGE_ENABLED_ONLY==='1'||process.env.GATE_TEST_AIRLINE_FLOW_ONLY==='1'||process.env.GATE_TEST_PERSONNEL_NUMBERING_ONLY==='1'||process.env.GATE_TEST_EXCEL_LAYOUT_ONLY==='1'||process.env.GATE_TEST_DUTY_SUMMARY_ONLY==='1'||process.env.GATE_TEST_ROLE_COLUMN_ONLY==='1'||process.env.GATE_TEST_CURRENT_SCHEDULE_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TEMPLATE_ONLY==='1'||process.env.GATE_TEST_DAILY_LIMITS_ONLY==='1'||process.env.GATE_TEST_DUTY_PERSONNEL_ONLY==='1'||process.env.GATE_TEST_DUTY_EVENING_ONLY==='1'||process.env.GATE_TEST_FLIGHT_TIMING_ONLY==='1'||process.env.GATE_TEST_FIXED_CELL_NAMES_ONLY==='1'||process.env.GATE_TEST_DEDICATED_THRESHOLD_ONLY==='1'||process.env.GATE_TEST_ROLE_TIMING_ONLY==='1'||process.env.GATE_TEST_SUPPORT_MODE_ONLY==='1'||process.env.GATE_TEST_HALF_REST_ONLY==='1'||process.env.GATE_TEST_CELL_NOTES_ONLY==='1'||process.env.GATE_TEST_TWO_BAGGAGE_ONLY==='1'||process.env.GATE_TEST_FLEXIBLE_RELEASE_ONLY==='1'||process.env.GATE_TEST_FORBIDDEN_SELECTION_ONLY==='1'){
     const state=group=>evaluate(`fetch('/api/groups/${group}/workspace').then(r=>r.json())`);
     const command=async(group,action,payload={},planId)=>{
