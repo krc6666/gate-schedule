@@ -142,7 +142,10 @@ test('cloud UI with simulated Supabase: actual save entry, recovery, failures, c
   let browser,ws;let next=0;const pending=new Map();
   t.after(async()=>{await writeFile(join(directory,'result.json'),JSON.stringify({errors,dialogs,saves,revision,launcherOutput},null,2));ws?.close();browser?.kill();await new Promise(r=>{server.close(r);server.closeAllConnections()})});
   let browserError='';
-  browser=spawn(process.env.GATE_TEST_BROWSER??'C:/Program Files/Google/Chrome/Application/chrome.exe',['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-port=0','--user-data-dir='+join(directory,'chrome'),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','pipe']});
+  // 此专项验证桌面鼠标悬停；无实体鼠标的headless主机须明确输入能力。
+  const inputCapabilities=process.env.GATE_TEST_SCHEDULE_INSPECTION_ONLY==='1'
+    ? ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'] : [];
+  browser=spawn(process.env.GATE_TEST_BROWSER??'C:/Program Files/Google/Chrome/Application/chrome.exe',['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking',...inputCapabilities,'--remote-debugging-port=0','--user-data-dir='+join(directory,'chrome'),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','pipe']});
   browser.stderr.on('data',chunk=>{browserError=(browserError+chunk.toString()).slice(-8000)});
   browser.on('error',error=>{browserError=String(error)});
   let port;

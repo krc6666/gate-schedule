@@ -36,8 +36,6 @@ export async function scheduleInspectionAcceptance({state,command,evaluate,reloa
   assert.equal(await evaluate("document.querySelector('[data-cell-id=\"c2-0\"]').dataset.workTime"),'23:05—23:15','航班岗位时间特例同样采用');
   const snapshot=await evaluate("fetch('/api/groups/A/workspace/backup').then(r=>r.json())");
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
-  // 明确模拟桌面悬停能力，不依赖运行机器是否连接实体输入设备。
-  await call('Emulation.setTouchEmulationEnabled',{enabled:false});
   assert.equal(await evaluate('matchMedia("(hover: hover)").matches'),true,'本专项使用支持悬停的桌面鼠标环境');
   const selector='[data-cell-id="c3-0"]';
   const point=await evaluate(`(async()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:'center',inline:'center',behavior:'instant'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
