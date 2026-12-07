@@ -9,14 +9,40 @@ from unittest.mock import patch
 
 from gate_schedule.browser_runtime import BrowserStore, request_sync
 from gate_schedule.group_workspaces import GroupWorkspaces
+from gate_schedule.io import scenario_to_dict
 from gate_schedule import workbench
 from gate_schedule import workspace_document
-from gate_schedule.workspace_document import validate_document, WorkspaceError
+from gate_schedule.workspace_document import plan_scenario, validate_document, WorkspaceError
 
 
 def drag_documents(days=3):
     """A complete isolated history used by route and real-browser timing tests."""
-    backup = json.loads(Path('templates/登机口完整试用配置-20260802.json').read_text(encoding='utf-8'))
+    from tests.test_balance_configuration import configuration
+
+    payload = configuration()
+    roles = ['接机1', '接机2', '登机主验', '登机查验', '登机核验', '督导']
+    names = ['甲', '乙', '丙', '丁', '戊', '己']
+    flights = [dict(id=f'flight-{index}', flightNo=f'A{100 + index}',
+        windowStart=f'{8 + index:02d}:00', windowEnd=f'{8 + index:02d}:50') for index in range(6)]
+    payload.pop('peopleIds')
+    payload['balanceSettings'] = dict(flightCountGap=None, priorityEnabled=False,
+        priorityRoleNames=[], priorityAdjustments=[])
+    payload['day'].update(flights=flights, roleNames=roles, roster=names,
+        roleConfigs=[dict(roleName=role, requiredCount=1, workMode='continuous', concurrent=False) for role in roles],
+        memberConfigs=[dict(memberName=name, eligibleRoleNames=roles) for name in names],
+        memberAvailability=[dict(memberName=name, participating=True, availableFrom=None, availableUntil=None) for name in names],
+        cells=[dict(id=f'{flight["id"]}-{index}', flightId=flight['id'], flightNo=flight['flightNo'],
+            roleName=role, rawValue='', internalNames=[], externalLabels=[], semantics='empty')
+            for flight in flights for index, role in enumerate(roles)])
+    source_store = BrowserStore()
+    source_groups = GroupWorkspaces(Path('/unused'), store=source_store)
+    source_groups.initialize()
+    source = source_groups.workbench('A')
+    state = source.execute(source.snapshot()['revision'], 'import-complete-configuration', payload)
+    pid = state['selectedPlanId']
+    state = source.execute(state['revision'], 'solve', {}, pid)
+    source.execute(state['revision'], 'adopt', {}, pid)
+    backup = source.backup()
     original = next(iter(backup['state']['plans'].values()))
     backup['state']['plans'] = {}
     for index in range(days):
@@ -25,7 +51,7 @@ def drag_documents(days=3):
         plan['day']['serviceDate'] = (date(2062, 8, 2) + timedelta(days=index)).isoformat()
         if plan.get('adopted'):
             plan['adopted']['day']['serviceDate'] = plan['day']['serviceDate']
-            plan['adopted']['scenario']['serviceDate'] = plan['day']['serviceDate']
+            plan['adopted']['scenario'] = scenario_to_dict(plan_scenario(plan)[0])
         backup['state']['plans'][plan['id']] = plan
     backup['state']['selectedPlanId'] = plan['id']
     store = BrowserStore()
