@@ -13,6 +13,8 @@ def _qualifications(item):
 
 
 def scenario_from_dict(data: dict) -> Scenario:
+    if 'cumulativeForbiddenHandoffs' in data and type(data['cumulativeForbiddenHandoffs']) is not bool:
+        raise ValueError('禁止衔接累加规则版本须为布尔值')
     if 'dedicatedOverlapProtection' in data and type(data['dedicatedOverlapProtection']) is not bool:
         raise ValueError('专岗重叠航班保护规则版本须为布尔值')
     if 'dedicatedSupportRetention' in data and type(data['dedicatedSupportRetention']) is not bool:
@@ -75,6 +77,7 @@ def scenario_from_dict(data: dict) -> Scenario:
         dedicated_support_threshold=dedicated_support_threshold(data['dedicatedSupportThreshold']) if 'dedicatedSupportThreshold' in data else None,
         dedicated_support_retention=data.get('dedicatedSupportRetention', False),
         dedicated_overlap_protection=data.get('dedicatedOverlapProtection', False),
+        cumulative_forbidden_handoffs=data.get('cumulativeForbiddenHandoffs', False),
         daily_role_limits=tuple(validate_daily_role_limits(data['dailyRoleLimits'])) if 'dailyRoleLimits' in data else None,
         minimum_transition_minutes=data.get("minimumTransitionMinutes", 0),
         release_policy=policy, phase_handoffs=tuple(tuple(pair) for pair in data.get("phaseHandoffs", ())),
@@ -139,6 +142,7 @@ def scenario_to_dict(scenario: Scenario) -> dict:
         **({'dailyRoleLimits': list(scenario.daily_role_limits)} if scenario.daily_role_limits is not None else {}),
         **({'dedicatedSupportRetention': True} if scenario.dedicated_support_retention else {}),
         **({'dedicatedOverlapProtection': True} if scenario.dedicated_overlap_protection else {}),
+        **({'cumulativeForbiddenHandoffs': True} if scenario.cumulative_forbidden_handoffs else {}),
         **({'workRules': scenario.work_rules} if scenario.work_rules is not None else {}),
         **({'taskHandoffs': list(scenario.task_handoffs)} if scenario.task_handoffs else {}),
         **({'dedicatedFlightProtection': True} if scenario.dedicated_flight_protection else {}),

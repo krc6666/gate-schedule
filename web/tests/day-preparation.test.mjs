@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
 const bundle = await build({entryPoints:[fileURLToPath(new URL('../src/day-preparation.ts', import.meta.url))], bundle:true, write:false, format:'esm', target:'es2022'});
-const { startPreparation, loadPreparationConfiguration, useDayPreparationConfiguration, setPreparationRequiredCounts, applyWeeklyFlights, copyPreparationAttendance, confirmPreparation } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const { startPreparation, loadPreparationConfiguration, useDayPreparationConfiguration, setPreparationRequiredCounts, applyWeeklyFlights, copyPreparationAttendance, confirmPreparation, selectPreparationWeeklyFlights } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 test('flight qualifications refresh independently and explicit empty never uses legacy defaults',()=>{
   const {day,state}=fixture();
@@ -166,16 +166,16 @@ test('明确载入配置只更新准备副本；未移除的固定人与当天�
   assert.deepEqual(day,saved);
 });
 
-test('新日默认加两天、跨月保留航班选择；星期预设不自动覆盖；清半休及特殊出勤限制',()=>{
+test('新日默认加两天并按目标星期选择；清半休及特殊出勤限制',()=>{
   const {day,state}=fixture();state.weeklyFlightPresets['6']=[state.flightTemplates[1]];
   const p=startPreparation(day,state,'archive');
   assert.equal(p.day.serviceDate,'2026-11-07');
-  assert.deepEqual(p.day.flights.filter(f=>p.selected.has(f.id)).map(f=>f.flightNo),['CX937']);
+  assert.deepEqual(p.day.flights.filter(f=>p.selected.has(f.id)).map(f=>f.flightNo),['A100']);
   assert.deepEqual(p.day.memberAvailability,[{memberName:'甲',participating:true,availableFrom:null,availableUntil:null,halfRest:null}]);
   assert.equal(p.day.cells[0].requiredCountOverride,3);
   assert.deepEqual(p.rotation,{rotationEnabled:false,rotationMinutes:30});
   state.weeklyFlightPresets['6']=[];
-  assert.equal(startPreparation(day,state,'archive').selected.size,1,'预设只有主动应用才改变航班');
+  assert.equal(startPreparation(day,state,'archive').selected.size,0,'空模板表示无航班');
   assert.equal(startPreparation({...day,serviceDate:'2026-12-31'},state,'archive').day.serviceDate,'2027-01-02');
 });
 
@@ -283,4 +283,43 @@ test('新人与停用/非正常人员保留原预选政策，新增岗位尊重�
   assert.equal(p.day.cells.find(c=>c.flightId==='f'&&c.roleName==='督导').requiredCountOverride,0);
   state.people[0].active=false;
   assert.equal(startPreparation(day,state,'archive').day.memberAvailability[0].participating,false);
+});
+
+// G01/G03/D01/D02/V04：目标星期、人工确认与源资料隔离。
+test('归档默认选择覆盖七天及跨月年，来源不变',()=>{
+  for (const [source,target,key] of [
+    ['2026-11-28','2026-11-30','1'],['2026-11-29','2026-12-01','2'],
+    ['2026-11-30','2026-12-02','3'],['2026-12-01','2026-12-03','4'],
+    ['2026-12-02','2026-12-04','5'],['2026-12-31','2027-01-02','6'],
+    ['2027-01-01','2027-01-03','0']]) {
+    const {day,state}=fixture();day.serviceDate=source;
+    for(let i=0;i<7;i++)state.weeklyFlightPresets[String(i)]=[state.flightTemplates[i===Number(key)?1:0]];
+    const before=structuredClone({day,state}),p=startPreparation(day,state,'archive');
+    assert.equal(p.day.serviceDate,target);
+    assert.deepEqual(p.day.flights.filter(f=>p.selected.has(f.id)).map(f=>f.flightNo),['A100']);
+    const result=confirmPreparation(p,target,false);
+    assert.deepEqual(result.flights.map(f=>f.flightNo),['A100']);
+    assert.ok(result.cells.length>0 && result.cells.every(c=>c.flightNo==='A100'));
+    assert.deepEqual({day,state},before);
+  }
+});
+test('改日期更新星期，允许人工增减，区分缺失与空模板',()=>{
+  const {day,state}=fixture();state.weeklyFlightPresets={'6':[state.flightTemplates[1]],'0':[],'1':[state.flightTemplates[0]]};
+  const p=startPreparation(day,state,'archive');
+  assert.match(p.weeklyNotice,/星期六/);
+  const original=p.day.flights.find(f=>f.flightNo==='CX937');p.selected.add(original.id);
+  assert.equal(confirmPreparation(p,p.day.serviceDate,false).flights.length,2,'确认不覆盖人工加选');
+  selectPreparationWeeklyFlights(p,state,'2026-11-08');assert.equal(p.selected.size,0);assert.match(p.weeklyNotice,/星期日.*无航班/);
+  selectPreparationWeeklyFlights(p,state,'2026-11-09');assert.deepEqual([...p.selected],[original.id]);
+  selectPreparationWeeklyFlights(p,state,'2026-11-10');assert.deepEqual([...p.selected],[original.id]);assert.match(p.weeklyNotice,/星期二.*尚未.*保留/);
+  for(const date of ['', 'bad-date', '2026-02-30']){
+    selectPreparationWeeklyFlights(p,state,date);assert.deepEqual([...p.selected],[original.id]);assert.match(p.weeklyNotice,/有效日期/);
+  }
+  const missing=startPreparation(day,{...state,weeklyFlightPresets:{}},'archive');assert.deepEqual([...missing.selected],['f']);assert.match(missing.weeklyNotice,/尚未.*保留/);
+});
+test('当天重排保持当天选择，主动恢复才用星期模板',()=>{
+  const {day,state}=fixture();state.weeklyFlightPresets['4']=[state.flightTemplates[1]];
+  const p=startPreparation(day,state,'reschedule');assert.deepEqual([...p.selected],['f']);
+  selectPreparationWeeklyFlights(p,state,day.serviceDate);
+  assert.deepEqual(confirmPreparation(p,day.serviceDate,false).flights.map(f=>f.flightNo),['A100']);
 });

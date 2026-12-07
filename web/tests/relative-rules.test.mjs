@@ -23,7 +23,7 @@ test('任务负分钟显示前日而不是负数钟点，支持前多日',()=>{
 
 test('新日期不偷沿用上班实际起降，同日重排保留',()=>{
   const day={serviceDate:'2026-11-13',flights:[{id:'f',flightNo:'CX937',windowStart:'10:00',windowEnd:'11:30',arrivalTime:'10:10',departureTime:'11:20'}],roleNames:[],roleConfigs:[],roster:[],memberConfigs:[],memberAvailability:[],cells:[]};
-  const state={people:[],flightTemplates:[],flightLibrary:[],configuration:{roleConfigs:[],transitionMinutes:0},newRoleDefaults:{}};
+  const state={people:[],flightTemplates:[],flightLibrary:[],weeklyFlightPresets:{},configuration:{roleConfigs:[],transitionMinutes:0},newRoleDefaults:{}};
   assert.equal(startPreparation(day,state,'reschedule').day.flights[0].departureTime,'11:20');
   const next=startPreparation(day,state,'archive').day.flights[0];
   assert.equal(next.departureTime,null);

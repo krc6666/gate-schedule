@@ -703,6 +703,7 @@ class Scenario:
     # Protect overlapping flight windows even when actual tasks do not overlap.
     # Missing versions keep the historical task-window-only contract.
     dedicated_overlap_protection: bool = False
+    cumulative_forbidden_handoffs: bool = False
     daily_role_limits: tuple[dict, ...] | None = None
 
 
@@ -2016,7 +2017,8 @@ def forbidden_handoff_conflict(scenario, first, second):
     """A prohibition forbids sharing a person, even through another flow path.
 
     Scope belongs to the source flight. Check every covered flight of shared
-    tasks, and select its override before filtering the target list.
+    tasks. Current plans accumulate prohibitions; saved legacy plans retain
+    their original override contract until explicitly solved again.
     """
     rows=(scenario.work_rules or {}).get('forbiddenHandoffs', [])
     if not rows:
@@ -2027,15 +2029,23 @@ def forbidden_handoff_conflict(scenario, first, second):
             flight=flights.get(identity)
             if flight is None:
                 continue
-            row=flow_source_rule(rows, 'sourceRole', task_rule_roles(scenario,source)[0], flight.flight_no)
-            if not row or not row['enabled']:
-                continue
-            for entry in row['targets']:
-                if entry['role'] not in task_rule_roles(scenario,target):
+            role=task_rule_roles(scenario,source)[0]
+            if scenario.cumulative_forbidden_handoffs:
+                names=(role,'大件行李拦截') if is_baggage_turn_role(role) else (role,)
+                applicable=(row for row in rows if row['sourceRole'] in names
+                            and applicable_flight_rule((row,),flight.flight_no) is not None)
+            else:
+                row=flow_source_rule(rows,'sourceRole',role,flight.flight_no)
+                applicable=(row,) if row else ()
+            for row in applicable:
+                if not row['enabled']:
                     continue
-                if flow_flight_scope_matches(scenario,source,target,entry['flightScope'],source_flight_id=identity):
-                    scope=FLOW_FLIGHT_SCOPES[entry['flightScope']]
-                    return 'forbidden_handoff',f'{flight.flight_no} 已设置禁止衔接：{source.role_id} 与{scope}的 {target.role_id} 不能由同一人承担'
+                for entry in row['targets']:
+                    if entry['role'] not in task_rule_roles(scenario,target):
+                        continue
+                    if flow_flight_scope_matches(scenario,source,target,entry['flightScope'],source_flight_id=identity):
+                        scope=FLOW_FLIGHT_SCOPES[entry['flightScope']]
+                        return 'forbidden_handoff',f'{flight.flight_no} 已设置禁止衔接：{source.role_id} 与{scope}的 {target.role_id} 不能由同一人承担'
     return None
 
 
@@ -2215,7 +2225,7 @@ def flow_chain_paths(scenario):
     return tuple((index,path) for index,_,paths in flow_chain_instances(scenario) for path in paths)
 
 
-def flow_chain_instances(scenario):
+def flow_chain_instances(scenario, *, check_time=True):
     rows=tuple((r['flightNo'],r['arrivalRole'],tuple(r['boardingRoles']),r['enabled'],
                 tuple(sorted(r.get('targetFlightScopes',{}).items())),
                 tuple(r['targetFlightScopeList']) if 'targetFlightScopeList' in r else None,
@@ -2224,11 +2234,11 @@ def flow_chain_instances(scenario):
     if not any(r[6]=='chain' and r[3] for r in rows):
         return ()
     second_role=((scenario.work_rules or {}).get('baggageWindow') or {}).get('twoPersonSecondRole','大件2')
-    return _flow_chain_instances(scenario.flights,scenario.tasks,scenario.rotations,rows,second_role)
+    return _flow_chain_instances(scenario.flights,scenario.tasks,scenario.rotations,rows,second_role,check_time)
 
 
 @lru_cache(maxsize=64)
-def _flow_chain_instances(flights,tasks,rotations,rows,second_role):
+def _flow_chain_instances(flights,tasks,rotations,rows,second_role,check_time=True):
     preferences=tuple(dict(flightNo=f,arrivalRole=s,boardingRoles=list(t),enabled=e,
                           targetFlightScopes=dict(scopes),**({'targetFlightScopeList':list(scope_list)} if scope_list is not None else {}),
                           mode=mode,**({'id':identity} if identity else {}))
@@ -2255,7 +2265,7 @@ def _flow_chain_instances(flights,tasks,rotations,rows,second_role):
                             continue
                         if not flow_target_scope_allows(scene,path[-1],target,row,role):
                             continue
-                        if path[-1].timing_mode==target.timing_mode=='exact' and path[-1].end>target.start:
+                        if check_time and path[-1].timing_mode==target.timing_mode=='exact' and path[-1].end>target.start:
                             continue
                         next_paths.append((*path,target))
                 paths=next_paths
@@ -2308,6 +2318,81 @@ def continuation_chain_notices(scenario, assignments):
                 f'同人多岗接续未接齐：{" → ".join([row["arrivalRole"],*row["boardingRoles"]])}；{reason}。仅作提醒，可保留合法部分或人工安排。',
                 source.id,member_id))
     return result
+
+
+def continuation_rule_diagnostics(scenario):
+    """Explain configured routes using the existing conflict owners, without editing.
+
+    These are rule interactions for the selected day, not a claim that a named
+    person can take the route or that the whole schedule is infeasible.
+    """
+    rows=scenario.flow_preferences or ()
+    tasks=[t for t in scenario.tasks if t.required_count>0 and task_automatic_enabled(scenario,t)]
+    task_ids={t.id for t in tasks}
+    edges=[]
+    for source in tasks:
+        row=flow_preference(scenario,source)
+        if not row or not row['enabled'] or row.get('mode')=='chain':
+            continue
+        index=next(i for i,r in enumerate(rows) if r is row)
+        for target in tasks:
+            if source.id!=target.id and any(role in task_handoff_roles(scenario,target)
+                    and flow_target_scope_allows(scenario,source,target,row,role) for role in row['boardingRoles']):
+                edges.append((index,source,target))
+    # Inspect intended paths before time filtering, including non-adjacent hard
+    # prohibitions. Normal solver path selection retains its default filtering.
+    for index,_,paths in flow_chain_instances(scenario,check_time=False):
+        for path in paths:
+            if all(t.id in task_ids for t in path):
+                edges.extend((index,a,b) for i,a in enumerate(path) for b in path[i+1:])
+    flights={f.id:f.flight_no for f in scenario.flights}
+    retention=dedicated_support_retention_scopes(scenario)
+    labels={
+        'exclusive_same_flight':'专人专岗阻止接续', 'dedicated_flight_overlap':'专岗跨班限制',
+        'forbidden_handoff':'禁止衔接阻止接续', 'role_separation':'必须分人阻止接续',
+        'overlap':'岗位时间冲突', 'insufficient_transition':'走动时间不足',
+        'continuation_direction':'接续时间顺序不符', 'dedicated_support_retention':'专岗留守限制',
+        'support_group_exclusive':'支援岗位限制',
+    }
+    def label(task):
+        numbers=' / '.join(flights[i] for i in task_flight_ids(task) if i in flights) or '支援'
+        return f'{numbers} {task_handoff_roles(scenario,task)[0]}（{format_minutes(task.start)}—{format_minutes(task.end)}）'
+    groups={}
+    seen=set()
+    for index,source,target in edges:
+        conflict=task_pair_conflict(scenario,source,target)
+        kind='blocked'
+        if conflict is None and not flow_continuation_direction(scenario,source,target):
+            conflict=('continuation_direction','目标岗位开始时来源岗位尚未结束，不能按此先后顺序接续')
+        if conflict is None:
+            identities=[identity for identity,sources,others in retention
+                        if source.id in sources and target.id in others or target.id in sources and source.id in others]
+            if identities:
+                kind='conditional'
+                conflict=('dedicated_support_retention',
+                    f'{"、".join(flights[i] for i in identities)} 超过专岗支援阈值后仍至少留一名专岗人员；仅其余可抽调人员能跨班接续，不能让全部专岗人员都外出支援')
+        if conflict is None:
+            continue
+        code,reason=conflict
+        left,right=label(source),label(target)
+        key=(index,left,right,code)
+        if key in seen:
+            continue
+        seen.add(key)
+        row=rows[index]
+        group=groups.setdefault(index,dict(key=str(index),scope=row['flightNo'],sourceRole=row['arrivalRole'],
+            ruleId=row.get('id'),route=' → '.join([row['arrivalRole'],*row['boardingRoles']]) if row.get('mode')=='chain'
+                else row['arrivalRole']+' → '+' / '.join(row['boardingRoles']),details=[]))
+        if code in {'exclusive_same_flight','dedicated_flight_overlap','dedicated_support_retention'}:
+            suggestion='核对该航班岗位的专人专岗及专岗支援阈值；保留专岗时调整接续去向。'
+        elif code in {'overlap','insufficient_transition','continuation_direction'}:
+            suggestion='核对来源与目标岗位的实际起止时间及走动预留，或选择其他接续目标。'
+        else:
+            suggestion='核对禁止衔接、必须分人或支援限制；保留限制时调整接续去向。'
+        group['details'].append(dict(code=code,kind=kind,title=labels.get(code,'接续受到限制'),source=left,target=right,
+            reason=reason,effect='这条接续有条件限制，并非所有人员都能接。' if kind=='conditional'
+                else '这两个岗位不能按该路线由同一人接续；排班仍执行上述限制。',suggestion=suggestion))
+    return list(groups.values())
 
 
 def flow_source_flight_ids(scenario, source):

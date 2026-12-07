@@ -102,7 +102,7 @@ def schedule_data(scenario, assignments):
 
 @lru_cache(maxsize=128)
 def _plan_projection(plan_payload):
-    from .domain import current_schedule_issues
+    from .domain import current_schedule_issues, continuation_rule_diagnostics
     plan = json.loads(plan_payload)
     day = plan['day']
     imported = imported_day_from_dict(day)
@@ -123,7 +123,8 @@ def _plan_projection(plan_payload):
     edit_issues = [i for i in issues if changed_tasks.intersection(i.get('relatedTaskIds', [])) or i['taskId'] in changed.get('cellIds', [])
                    or (changed_tasks and i['code'] == 'member_without_flight')]
     formal = plan.get('adopted')
-    formal_schedule = schedule_data(scenario_from_dict(formal['scenario']) if formal.get('scenario') else None, read_assignments(formal['assignments'])) if formal else None
+    formal_scenario = scenario_from_dict(formal['scenario']) if formal and formal.get('scenario') else None
+    formal_schedule = schedule_data(formal_scenario, read_assignments(formal['assignments'])) if formal else None
     if formal and formal_schedule is None:
         formal_day = imported_day_from_dict(formal['day'])
         formal_flights = flights_by_start(formal_day.flights)
@@ -140,6 +141,7 @@ def _plan_projection(plan_payload):
         'formalSchedule': formal_schedule, 'formalIssues': current_schedule_issues(formal.get('issues', [])) if formal else [],
         'formalCellDrafts': formal.get('cellDrafts', {}) if formal else {}, 'formalDay': formal['day'] if formal else None,
         'formalCellNotes': formal.get('cellNotes', {}) if formal else {},
+        'formalRuleDiagnostics': continuation_rule_diagnostics(formal_scenario) if formal_scenario else [],
     }
     if 'message' in plan:
         view['message'] = message
@@ -165,6 +167,20 @@ def _rule_projection(plan_payload, rule_payload):
 @lru_cache(maxsize=128)
 def _archive_projection(payload):
     return archive_review(json.loads(payload))
+
+
+@lru_cache(maxsize=128)
+def _rule_diagnostics_projection(plan_payload, rule_payload, settings_payload):
+    from .domain import continuation_rule_diagnostics
+    _,scenario=_rule_projection(plan_payload,rule_payload)
+    if scenario is None:
+        return []
+    settings=json.loads(settings_payload)
+    current=replace(scenario,flow_preferences=tuple(settings['preferences']),
+        dedicated_support_threshold=settings['threshold'],support_settings=settings['support'],
+        cumulative_forbidden_handoffs=True,dedicated_overlap_protection=True,
+        dedicated_support_retention=True,flexible_task_release=True,strict_task_intervals=True)
+    return continuation_rule_diagnostics(current)
 
 
 def _review_archive(reference):
@@ -226,6 +242,8 @@ class Workbench:
         state["suggestedHandoffPreferences"] = general_handoff_preferences(default_handoff_preferences([f["flightNo"] for f in state["flightLibrary"]], [r["roleName"] for r in state["configuration"]["roleConfigs"]]))
         flow_scenarios = []
         rule_payload = json.dumps(state['workRules'], ensure_ascii=False)
+        diagnostic_settings=json.dumps(dict(preferences=state['handoffPreferences'],threshold=state['dedicatedSupportThreshold'],
+            support=support_configuration(state.get('supportMode',False),state['flightLibrary'])),ensure_ascii=False)
         for plan in state['plans'].values():
             # Configuration status is a live notice, not an input to the saved
             # schedule. Keep it outside the schedule projection's cache key.
@@ -233,6 +251,8 @@ class Workbench:
             view, scenario = self._plan_projection(plan_payload)
             rule_view, work_scene = _rule_projection(plan_payload,
                 None if plan['day'].get('workRulesOverride') else rule_payload)
+            plan['ruleDiagnostics']=deepcopy(_rule_diagnostics_projection(plan_payload,
+                None if plan['day'].get('workRulesOverride') else rule_payload,diagnostic_settings))
             plan['configurationStatus'] = configuration_status(state, plan)
             if plan.get('adopted'):
                 formal = plan['adopted']
@@ -722,6 +742,7 @@ class Workbench:
             plan['dailyRoleLimits'] = deepcopy(state.get('dailyRoleLimits', []))
             plan['dedicatedSupportRetention'] = True
             plan['dedicatedOverlapProtection'] = True
+            plan['cumulativeForbiddenHandoffs'] = True
             sync_roster(plan, state["people"], refresh=action == "new-plan")
             from .current_schedule import remember_templates
             remember_templates(state, plan)
@@ -932,6 +953,11 @@ class Workbench:
         plan['regularFlightRequired'] = True
         plan['selectedFlightsRequired'] = True
         plan['flexibleTaskRelease'] = True
+        if plan.get('cumulativeForbiddenHandoffs') is not True:
+            plan['cumulativeForbiddenHandoffs'] = True
+            plan['inputRevision'] += 1
+            plan['preview'] = None
+            plan.pop('undoEdit', None)
         if plan.get('dedicatedOverlapProtection') is not True:
             plan['dedicatedOverlapProtection'] = True
             plan['inputRevision'] += 1

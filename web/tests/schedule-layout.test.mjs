@@ -7,9 +7,29 @@ const javascript = source => ts.transpileModule(source, {compilerOptions:{target
 const url = text => `data:text/javascript;base64,${Buffer.from(text).toString('base64')}`;
 const model = url(javascript(await readFile(new URL('../src/workbench-model.ts',import.meta.url),'utf8')));
 const source=javascript(await readFile(new URL('../src/schedule-layout.ts',import.meta.url),'utf8')).replace('"./workbench-model"',JSON.stringify(model));
-const { sharedBaggageGroups, flightHeader, flightGrid } = await import(url(source));
+const { sharedBaggageGroups, flightHeader, flightGrid, flightPersonnelCounts, cellWorkTime } = await import(url(source));
 const segment = (id,start) => ({task_id:id,start,end:start+30,members:['甲']});
 const flight = (flightNo,windowStart,windowEnd) => ({id:flightNo,flightNo,windowStart,windowEnd});
+
+// G01/G02/G05/G06、U01、V04：兼职按真实身份去重，共享任务逐航班计人；时间取实际任务。
+test('航班人数按当前安排去重，包含共享大件，不把空岗或其他航班混入',()=>{
+  const flights=[flight('A','23:00','次日00:00'),flight('B','23:30','次日00:30'),flight('空','10:00','11:00')];
+  const schedule={flights, matrix:{申报:{A:[segment('a',1380)]},秩序:{A:[segment('b',1410)],B:[segment('c',1440)]},大件:{A:[segment('shared',1400)],B:[segment('shared',1400)]}},
+    assignments:[{taskId:'a',memberId:'甲'},{taskId:'b',memberId:'甲'},{taskId:'b',memberId:'乙'},{taskId:'shared',memberId:'乙'},{taskId:'c',memberId:'丙'},{taskId:'occupancy',memberId:'丁'}]};
+  assert.deepEqual(flightPersonnelCounts(schedule),{A:2,B:2,空:0});
+  assert.deepEqual(flightPersonnelCounts(schedule,schedule.assignments.filter(a=>a.memberId!=='甲')),{A:1,B:2,空:0},'编辑或清空后使用当前安排');
+  assert.match(flightHeader('A',flights,2),/class="flight-personnel-count"[^>]*>2人<\/span>/);
+  assert.match(flightGrid('', ['空'],flights,{空:0}),/>0人<\/span>/);
+});
+
+test('岗位悬停只提供实际钟点，跨日不加次日或时长，多段不拼成连续占用',()=>{
+  const intervals=[{task_id:'a',start:1410,end:1460},{task_id:'b',start:1410,end:1460},{task_id:'c',start:1480,end:1495}];
+  const before=structuredClone(intervals);
+  assert.equal(cellWorkTime(intervals),'23:30—00:20\n00:40—00:55');
+  assert.equal(cellWorkTime([{task_id:'early',start:-30,end:20}]),'23:30—00:20');
+  assert.equal(cellWorkTime([]),'');
+  assert.deepEqual(intervals,before);
+});
 
 test('航班表只生成一列岗位，保留原人员格、编辑入口及共享跨度',()=>{
   const rows='<tr><th scope="row">督导</th><td data-cell-id="a"><button data-pick-cell>+</button>甲</td><td data-cell-id="b">乙</td></tr><tr><th scope="row">大件行李拦截</th><td colspan="2" data-shared-baggage="shared">丙 / 丁</td></tr>';

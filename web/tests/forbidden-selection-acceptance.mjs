@@ -77,7 +77,10 @@ export async function forbiddenSelectionAcceptance({command,state,evaluate,reloa
   assert.equal(await evaluate(`document.querySelector('${exception} [data-forbidden-scope]').value`),'KE*','编辑入口同样规范航司代码');
   assert.equal(await evaluate(`document.querySelector('${exception}').closest('.rule-exceptions')!==null`),true);
   assert.equal(await evaluate(`document.querySelector('${exception}').open`),true,'添加后直接打开新特例');
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${exception} [data-forbidden-flight-scope]:checked')].map(e=>({role:e.dataset.forbiddenRole,flightScope:e.dataset.forbiddenFlightScope}))`),common.targets);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${exception} [data-forbidden-flight-scope]:checked')].map(e=>({role:e.dataset.forbiddenRole,flightScope:e.dataset.forbiddenFlightScope}))`),[],'新增特例只维护额外禁止，不复制通用');
+  await click(`${exception} [data-forbidden-role="申报"][data-forbidden-flight-scope="same-flight"]`);
+  await save();
+  assert.deepEqual((await state('A')).workRules.forbiddenHandoffs[1].targets,[{role:'申报',flightScope:'same-flight'}]);
   await click(`${exception} [data-forbidden-clear-all]`);await save();
   s=await state('A');assert.deepEqual(s.workRules.forbiddenHandoffs[0],common,'特例修改不改变通用');
   assert.deepEqual(s.workRules.forbiddenHandoffs[1],{...common,flightNo:'KE*',targets:[],enabled:false});
@@ -89,7 +92,12 @@ export async function forbiddenSelectionAcceptance({command,state,evaluate,reloa
   await value(`${form} [data-forbidden-exception-flight]`,'ke');await value(`${form} [data-forbidden-exception-source]`,'登机核验');
   await clickVisible(`${form} [data-forbidden-add-exception]`);await save();
   s=await state('A');assert.deepEqual(s.workRules.forbiddenHandoffs[1],{flightNo:'KE*',sourceRole:'登机核验',targets:[],enabled:false},'无通用来源也可在特例区单独建立航司系列，随后Excel迁移保留');
-  const rules=structuredClone(s.workRules);
+  await value(`${form} [data-forbidden-exception-flight]`,'CX');await value(`${form} [data-forbidden-exception-source]`,'接机1');
+  await clickVisible(`${form} [data-forbidden-add-exception]`);
+  const cumulative='[data-work-editor="base"] [data-forbidden-rule="2"]';
+  await click(`${cumulative} [data-forbidden-role="申报"][data-forbidden-flight-scope="later-overlap"]`);await save();
+  assert.deepEqual((await state('A')).workRules.forbiddenHandoffs[2],{flightNo:'CX*',sourceRole:'接机1',targets:[{role:'申报',flightScope:'later-overlap'}],enabled:true});
+  s=await state('A');const rules=structuredClone(s.workRules);
   assert.deepEqual(rules.forbiddenHandoffs[0].targets,[{role:'秩序',flightScope:'same-flight'},{role:'登机核验',flightScope:'later-overlap'}]);
   await click('#day-work-override');await click('[data-work-editor="day"] [data-forbidden-clear-all]');await save();
   s=await state('A');assert.deepEqual(s.workRules,rules);assert.equal(s.plans[pid].day.workRules.forbiddenHandoffs[0].enabled,false);
@@ -125,6 +133,10 @@ export async function forbiddenSelectionAcceptance({command,state,evaluate,reloa
     s=await command('A','edit-slot',{taskId:task.id,slot:0,memberId:member},importedPid);p=s.plans[importedPid];
   }
   assert.ok(p.issues.some(i=>i.code==='forbidden_handoff'),'人工破坏仍必须检出禁止');
+  assert.ok(p.issues.some(i=>i.code==='forbidden_handoff'&&i.message.includes('秩序')),'CX特例存在时，通用秩序禁止仍生效');
+  const extra=p.schedule.tasks.find(t=>t.roleId==='申报');
+  s=await command('A','edit-slot',{taskId:extra.id,slot:0,memberId:member},importedPid);p=s.plans[importedPid];
+  assert.ok(p.issues.some(i=>i.code==='forbidden_handoff'&&i.message.includes('申报')),'CX特例额外禁止同时生效');
   s=await state('A');assert.deepEqual(s.plans[pid].adopted,formal);
   await sync();await click('[data-view=rules]');await click('[data-rule-jump="forbidden-rules-base"]');
   assert.deepEqual(await checked('same-flight'),['秩序']);assert.deepEqual(await checked('later-overlap'),['登机核验']);

@@ -33,6 +33,33 @@ test('搜索覆盖全文，多词同时命中，分类组合，全角及大小�
   assert.deepEqual(searchHelp(''),helpEntries);
 });
 
+test('星期航班说明区分下一班自动默认、当天保留、空模板与未设置',()=>{
+  const entry=helpEntries.find(e=>e.id==='weekly-flights');
+  assert.match(entry.effect,/自动按目标日期对应星期默认勾选/);
+  assert.match(entry.effect,/修改目标日期也会更新/);
+  assert.match(entry.example,/周日归档排周二.*KE0166/);
+  assert.match(entry.caution,/零航班.*默认不勾/);
+  assert.match(entry.caution,/未设置.*保留原选择/);
+  assert.match(entry.caution,/当天重新排班保留当天航班/);
+});
+
+test('禁止衔接例子说明四项累加和旧班表重排，其他特例仍覆盖',()=>{
+  const forbidden=helpEntries.find(e=>e.id==='forbidden');
+  assert.match(forbidden.example,/TR121就四项都禁止/);
+  assert.match(forbidden.caution,/关闭、清空或删除只撤本条/);
+  assert.match(forbidden.caution,/旧班表需主动重新排班/);
+  const exceptions=helpEntries.find(e=>e.id==='exceptions');
+  assert.match(exceptions.effect,/所有匹配/);
+  assert.match(exceptions.effect,/其他这些设置仍按具体航班优先/);
+});
+
+test('接续受限说明对应班表下方折叠提示，明确当前和归档以及检查边界',()=>{
+  const entry=helpEntries.find(e=>e.id==='rule-diagnostics');
+  assert.match(entry.location,/班表下方/);assert.match(entry.effect,/每条规则默认收起/);
+  assert.match(entry.example,/至少留一人/);assert.match(entry.caution,/不代替人员资格/);
+  assert.match(entry.caution,/归档查看的是当时设置/);
+});
+
 test('帮助和高亮安全转义，空结果可恢复，默认折叠不影响规则',async()=>{
   assert.equal(highlightHelp('<img onerror="x"> & 甲','甲'), '&lt;img onerror=&quot;x&quot;&gt; &amp; <mark>甲</mark>');
   assert.equal(highlightHelp('CX937','ｃｘ９３７'),'<mark>CX937</mark>');

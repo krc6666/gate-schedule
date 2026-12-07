@@ -1,9 +1,23 @@
-import { html, type Segment, type Flight } from "./workbench-model";
+import { html, time, type Segment, type Flight, type Schedule, type Assignment } from "./workbench-model";
 
-export function flightHeader(column: string, flights: Flight[]): string {
+/** Count actual identities in this flight's projected tasks, including shared work. */
+export function flightPersonnelCounts(schedule: Schedule, assignments: Assignment[] = schedule.assignments): Record<string, number> {
+  return Object.fromEntries(schedule.flights.map(flight => {
+    const tasks = new Set(Object.values(schedule.matrix).flatMap(row => (row[flight.flightNo] ?? []).map(s => s.task_id)));
+    return [flight.flightNo, new Set(assignments.filter(a => tasks.has(a.taskId)).map(a => a.memberId)).size];
+  }));
+}
+
+/** Use the actual projected intervals; keep separate segments and omit day prefixes. */
+export function cellWorkTime(segments: Segment[]): string {
+  return [...new Set(segments.map(s => `${time(s.start).slice(-5)}—${time(s.end).slice(-5)}`))].join("\n");
+}
+
+export function flightHeader(column: string, flights: Flight[], personnelCount?: number): string {
   const flight = flights.find(f => f.flightNo === column);
   const time = flight?.windowStart && flight.windowEnd ? `<span class="flight-time">${html(flight.windowStart)}–${html(flight.windowEnd)}</span>` : "";
-  return `<div class="schedule-flight-head"><strong class="flight-number">${html(column)}</strong>${time}</div>`;
+  const count = personnelCount === undefined ? "" : `<span class="flight-personnel-count" aria-label="${html(column)} ${personnelCount}人">${personnelCount}人</span>`;
+  return `<div class="schedule-flight-head"><div class="flight-heading-line"><strong class="flight-number">${html(column)}</strong>${count}</div>${time}</div>`;
 }
 
 // Decode the explicit service-date offset printed in the flight header. This
@@ -44,8 +58,8 @@ export function sharedBaggageGroups(columns: string[], matrix: Record<string, Se
   return groups;
 }
 
-export function flightGrid(rows: string, columns: string[], flights: Flight[]): string {
-  return `<colgroup><col class="schedule-role-column">${columns.map(()=>'<col class="schedule-person-column">').join("")}</colgroup><thead><tr><th scope="col">岗位</th>${columns.map(c=>`<th scope="col">${flightHeader(c, flights)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody>`;
+export function flightGrid(rows: string, columns: string[], flights: Flight[], counts: Record<string, number> = {}): string {
+  return `<colgroup><col class="schedule-role-column">${columns.map(()=>'<col class="schedule-person-column">').join("")}</colgroup><thead><tr><th scope="col">岗位</th>${columns.map(c=>`<th scope="col">${flightHeader(c, flights, counts[c])}</th>`).join("")}</tr></thead><tbody>${rows}</tbody>`;
 }
 
 /** Every layout keeps actions inside the corresponding flight's personnel cell. */

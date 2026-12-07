@@ -103,6 +103,7 @@ def plan_scenario(plan):
         daily_role_limits=tuple(deepcopy(plan['dailyRoleLimits'])) if 'dailyRoleLimits' in plan else None,
         dedicated_support_retention=plan.get('dedicatedSupportRetention', False),
         dedicated_overlap_protection=plan.get('dedicatedOverlapProtection', False),
+        cumulative_forbidden_handoffs=plan.get('cumulativeForbiddenHandoffs', False),
         members=tuple(replace(m, id=identities.get(m.name, m.id), team_leader=identities.get(m.name, m.id) in plan.get("teamLeaderIds", []), status=plan.get("personnelStates", {}).get(identities.get(m.name, m.id), "正常")) for m in scenario.members),
         tasks=tuple(replace(t, locked_member_ids=tuple(identities.get(n, n) for n in t.locked_member_ids),
                             qualified_member_ids=tuple(identities.get(n, n) for n in t.qualified_member_ids) if t.qualified_member_ids is not None else None) for t in scenario.tasks),
@@ -304,6 +305,8 @@ def _validate_plan_content(payload, plan_id, ids, role_names, review_archive):
         raise WorkspaceError('专岗留守规则版本须为布尔值')
     if 'dedicatedOverlapProtection' in plan and type(plan['dedicatedOverlapProtection']) is not bool:
         raise WorkspaceError('专岗重叠航班保护规则版本须为布尔值')
+    if 'cumulativeForbiddenHandoffs' in plan and type(plan['cumulativeForbiddenHandoffs']) is not bool:
+        raise WorkspaceError('禁止衔接累加规则版本须为布尔值')
     if 'configurationBaseline' in plan:
         from .configuration_status import validate_generation_baseline
         validate_generation_baseline(plan['configurationBaseline'])
@@ -401,6 +404,8 @@ def _validate_plan_content(payload, plan_id, ids, role_names, review_archive):
                 reference['dedicatedSupportRetention'] = True
             if formal and formal.dedicated_overlap_protection:
                 reference['dedicatedOverlapProtection'] = True
+            if formal and formal.cumulative_forbidden_handoffs:
+                reference['cumulativeForbiddenHandoffs'] = True
             _validate_day_structure(imported_day_from_dict(reference['day']))
             BaggageRotationSettings(reference['rotationEnabled'], reference['rotationMinutes'])
             if "balanceSettings" in adopted:

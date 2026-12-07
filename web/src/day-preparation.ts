@@ -1,9 +1,30 @@
 import type { Cell, Day, Flight, State } from "./workbench-model";
 
 type BaseRotation = Pick<State["configuration"], "rotationEnabled" | "rotationMinutes">;
-export type Preparation = { mode: "archive" | "reschedule"; day: Day; selected: Set<string>; supportMode: boolean; rotation?: BaseRotation; requiredCounts?: "latest" | "day"; configurationSource?: "latest" | "day"; dutyChanges?: {slot: "duty-0" | "duty-1"; memberId: string | null}[] };
+export type Preparation = { mode: "archive" | "reschedule"; day: Day; selected: Set<string>; weeklyNotice?: string; supportMode: boolean; rotation?: BaseRotation; requiredCounts?: "latest" | "day"; configurationSource?: "latest" | "day"; dutyChanges?: {slot: "duty-0" | "duty-1"; memberId: string | null}[] };
 
 export const weekdayOf = (date: string) => String(new Date(`${date}T12:00:00Z`).getUTCDay());
+
+// 只调整准备窗口的勾选，不裁剪可选航班，也不写当天或星期模板。
+export function selectPreparationWeeklyFlights(preparation: Preparation, state: State, date = preparation.day.serviceDate): void {
+  const parsed = new Date(`${date}T12:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
+    preparation.weeklyNotice = "请填写有效日期；当前航班选择保留。";
+    return;
+  }
+  const weekday = weekdayOf(date);
+  const label = `星期${"日一二三四五六"[Number(weekday)]}`;
+  const preset = state.weeklyFlightPresets[weekday];
+  if (preset === undefined) {
+    preparation.weeklyNotice = `${label}尚未设置航班模板，保留原选择；可手动勾选，或到航班页维护。`;
+    return;
+  }
+  const flightNos = new Set(preset.map(f => f.flightNo));
+  preparation.selected = new Set(preparation.day.flights.filter(f => flightNos.has(f.flightNo)).map(f => f.id));
+  preparation.weeklyNotice = preset.length
+    ? `默认按${label}模板勾选 ${preparation.selected.size} 个航班，可手动增减；改日期或恢复预设会重新勾选。`
+    : `${label}模板设为无航班，默认不勾选；仍可手动添加。`;
+}
 
 export function newCell(flight: Flight, roleName: string): Cell {
   return { id: crypto.randomUUID(), flightId: flight.id, flightNo: flight.flightNo, roleName, rawValue: "", internalNames: [], externalLabels: [], semantics: "empty", workStart: null, workEnd: null, fixedMemberNames: [], requiredCountOverride: null, exclusiveSameFlightOverride: false };
@@ -90,7 +111,10 @@ export function startPreparation(source: Day, state: State, mode: Preparation["m
   const selected = new Set(day.flights.map(f => f.id));
   addTemplates(day, state.flightTemplates);
   const preparation: Preparation = { mode, day, selected, supportMode: state.supportMode ?? false };
-  if (mode === "archive") loadPreparationConfiguration(preparation, state);
+  if (mode === "archive") {
+    loadPreparationConfiguration(preparation, state);
+    selectPreparationWeeklyFlights(preparation, state);
+  }
   else {
     applyConfiguration(day, state, "keep-day");
     setPreparationRequiredCounts(preparation, state, source, "latest");

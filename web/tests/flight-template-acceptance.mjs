@@ -31,7 +31,8 @@ export async function flightTemplateAcceptance({state,command,evaluate,reload,ca
   await click('#new-flight-template');await fill('AE');await mutate(()=>click('#save-flight-template'));
   assert.equal(await evaluate('!!document.querySelector("[data-edit-template=AE]")'),true);
   assert.equal(await evaluate('!!document.querySelector("[data-weekly-flight=AE]")'),true);
-  await click('[data-weekly-flight=OLD]');await click('[data-weekly-flight=AE]');await mutate(()=>click('#save-weekly-flights'));
+  if(await evaluate('document.querySelector("[data-weekly-flight=OLD]").checked'))await click('[data-weekly-flight=OLD]');
+  await click('[data-weekly-flight=AE]');await until(()=>evaluate('document.querySelector(".save-state").textContent==="已保存"'),'星期选择自动保存');
   s=await state('A');const weekday=Object.keys(s.weeklyFlightPresets).find(k=>s.weeklyFlightPresets[k].some(f=>f.flightNo==='AE'));
   assert.ok(weekday);
   await command('A','save-flight-template',{flightNo:'AE',roleNames:[role],roles:[{roleName:role,requiredCount:1,exclusiveSameFlight:true,supportRole:true}]});
@@ -78,7 +79,10 @@ export async function flightTemplateAcceptance({state,command,evaluate,reload,ca
   assert.equal(s.weeklyFlightPresets[weekday][0].windowStart,'17:00');
   assert.equal(s.dutyRoster.eveningPreferences[0].flightNo,'AE123');
   assert.ok(s.configuration.roleConfigs.find(r=>r.roleName===role).flightTimings.AE123);
-  assert.deepEqual((await backup('A')).groups.A.plans[oldId],oldPlan);
+  const preserved=(await backup('A')).groups.A.plans[oldId];
+  assert.deepEqual(preserved.adopted,oldPlan.adopted,'模板维护不能追改正式快照；当前计划仍按现行合同同步配置基线');
+  assert.deepEqual(preserved.day.flights,oldPlan.day.flights,'其他航班模板改名不能改变OLD航班');
+  assert.deepEqual(preserved.draft,oldPlan.draft,'原已排人员保持');
   // A second edit changes only time; the durable selection must show the new time.
   await click('[data-edit-template=AE123]');await fill('AE123','18:00','19:30');await mutate(()=>click('#save-flight-template'));
   assert.equal((await state('A')).weeklyFlightPresets[weekday][0].windowStart,'18:00');

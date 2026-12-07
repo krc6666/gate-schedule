@@ -376,8 +376,7 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
   await mutate(()=>click('[data-display-adjust="zoom:reset"]'));
   await mutate(()=>click('[data-display-adjust="cellSize:reset"]'));
   await click('[data-view="flights"]');await evaluate("document.querySelector('#weekly-flights').open=true");
-  await value('#weekly-day','0');await value('[data-weekly-flight="AK151"]',true,true);
-  await mutate(()=>click('#save-weekly-flights'));
+  await value('#weekly-day','0');await mutate(()=>value('[data-weekly-flight="AK151"]',true,true));
   assert.equal((await state()).weeklyFlightPresets['0'][0].flightNo,'AK151');
   await reloadPage();await click('[data-view="flights"]');
   assert.equal((await state()).weeklyFlightPresets['0'][0].windowEnd,'次日00:05','星期预设持久保存');
@@ -1067,7 +1066,7 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
   await mutate(()=>click('#save-flight-template'));
   await click('[data-weekday="3"]');
   assert.equal(await evaluate("document.querySelector('[data-weekday=\"3\"]').getAttribute('aria-selected')"),'true');
-  await value('[data-weekly-flight="TEST101"]',true,true);await mutate(()=>click('#save-weekly-flights'));
+  await mutate(()=>value('[data-weekly-flight="TEST101"]',true,true));
   assert.ok((await state()).weeklyFlightPresets['3'].some(f=>f.flightNo==='TEST101'));
   await click('[data-view="config"]');
   const originalTemplate102=structuredClone((await state()).flightLibrary.find(f=>f.flightNo==='TEST102'));
