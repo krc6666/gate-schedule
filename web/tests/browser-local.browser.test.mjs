@@ -80,7 +80,8 @@ test("静态子路径网页：运行文件失败后自动重试并完成排班�
   if(!process.env.GATE_TEST_URL){assert.equal(failedRuntimeOnce,true,"测试应注入一次运行文件下载失败");assert.ok(requests.filter(path=>path.endsWith("runtime/pyodide/openpyxl-3.1.5-py2.py3-none-any.whl")).length>=2,"运行文件失败后应自动重新下载")}
   assert.equal(await evaluate("document.body.innerText.includes('Python')"),false,"用户无需安装 Python");
   assert.equal(await evaluate("crossOriginIsolated"),true);
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.app-nav [data-view]')].map(x=>x.textContent.trim())"),["配置","航班","排班","规则","统计","历史"]);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.app-nav [data-view]:not([data-view=help])')].map(x=>x.textContent.trim())"),["配置","航班","排班","规则","统计","历史"]);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.app-nav [data-view=help]')].map(x=>x.textContent.trim())"),["使用说明"]);
   const state=group=>evaluate("fetch('/api/groups/"+group+"/workspace').then(r=>r.json())");
   assert.equal((await state("A")).people.length,0);
   const command=async(group,action,payload={},planId)=>{

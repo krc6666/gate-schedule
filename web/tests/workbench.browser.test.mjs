@@ -149,7 +149,8 @@ test("真实后端 Chrome：空白手排、未完成恢复、预览取消、采�
     await switchGroup('A');
     assert.equal((await state()).people.length, 0);
   });
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.app-nav [data-view]')].map(b=>b.textContent.trim())"), ["配置", "航班", "排班", "规则", "统计", "历史"]);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.app-nav [data-view]:not([data-view=help])')].map(b=>b.textContent.trim())"), ["配置", "航班", "排班", "规则", "统计", "历史"]);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.app-nav [data-view=help]')].map(b=>b.textContent.trim())"), ["使用说明"]);
   await click('[data-view="config"]');
   assert.equal(await evaluate("document.querySelector('.view-root > :first-child').tagName"), 'DETAILS', '配置应先显示值机式人员折叠栏，Excel入口不能占用独立首屏卡片');
   assert.equal(await evaluate("document.querySelector('.view-root > :first-child summary strong').textContent"), '人员信息');
