@@ -1,11 +1,48 @@
 import { html, time, type Segment, type Flight, type Schedule, type Assignment } from "./workbench-model";
 
 /** Count actual identities in this flight's projected tasks, including shared work. */
-export function flightPersonnelCounts(schedule: Schedule, assignments: Assignment[] = schedule.assignments): Record<string, number> {
+export function flightPersonnelIds(schedule: Schedule, assignments: Assignment[] = schedule.assignments): Record<string, string[]> {
   return Object.fromEntries(schedule.flights.map(flight => {
     const tasks = new Set(Object.values(schedule.matrix).flatMap(row => (row[flight.flightNo] ?? []).map(s => s.task_id)));
-    return [flight.flightNo, new Set(assignments.filter(a => tasks.has(a.taskId)).map(a => a.memberId)).size];
+    return [flight.flightNo, [...new Set(assignments.filter(a => tasks.has(a.taskId)).map(a => a.memberId))]];
   }));
+}
+
+export function flightPersonnelCounts(schedule: Schedule, assignments: Assignment[] = schedule.assignments): Record<string, number> {
+  return Object.fromEntries(Object.entries(flightPersonnelIds(schedule, assignments)).map(([no, ids]) => [no, ids.length]));
+}
+
+/** Transient inspection only: highlight assignments in this flight and unique roster entries. */
+export function bindFlightHighlight(root: HTMLElement, schedule: Schedule, assignments: Assignment[] = schedule.assignments): () => void {
+  const people = flightPersonnelIds(schedule, assignments);
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clear = () => {
+    clearTimeout(timer);
+    root.querySelectorAll('.flight-person-highlight,.flight-highlight-active').forEach(el => el.classList.remove('flight-person-highlight', 'flight-highlight-active'));
+  };
+  root.querySelectorAll<HTMLElement>('.schedule-sheet [data-highlight-flight]').forEach(header => {
+    const no = header.dataset.highlightFlight!;
+    const tasks = new Set(Object.values(schedule.matrix).flatMap(row => (row[no] ?? []).map(s => s.task_id)));
+    header.dataset.highlightTasks = JSON.stringify([...tasks]);
+    const target = header.closest('th')!;
+    target.addEventListener('pointerenter', () => {
+      clear();
+      timer = setTimeout(() => {
+        const ids = new Set(people[no] ?? []);
+        header.classList.add('flight-highlight-active');
+        root.querySelectorAll<HTMLElement>('.schedule-sheet [data-flight-member], [data-schedule-palette] [data-palette-member]').forEach(el => {
+          const member = el.dataset.flightMember ?? el.dataset.paletteMember!;
+          const relevant = el.hasAttribute('data-palette-member') || (JSON.parse(el.dataset.taskIds!) as string[]).some(id => tasks.has(id));
+          el.classList.toggle('flight-person-highlight', ids.has(member) && relevant);
+        });
+      }, 2000);
+    }, {signal: controller.signal});
+    target.addEventListener('pointerleave', clear, {signal: controller.signal});
+    target.addEventListener('pointercancel', clear, {signal: controller.signal});
+  });
+  window.addEventListener('blur', clear, {signal: controller.signal});
+  return () => { controller.abort(); clear(); };
 }
 
 /** Use the actual projected intervals; keep separate segments and omit day prefixes. */
@@ -17,7 +54,7 @@ export function flightHeader(column: string, flights: Flight[], personnelCount?:
   const flight = flights.find(f => f.flightNo === column);
   const time = flight?.windowStart && flight.windowEnd ? `<span class="flight-time">${html(flight.windowStart)}–${html(flight.windowEnd)}</span>` : "";
   const count = personnelCount === undefined ? "" : `<span class="flight-personnel-count" aria-label="${html(column)} ${personnelCount}人">${personnelCount}人</span>`;
-  return `<div class="schedule-flight-head"><div class="flight-heading-line"><strong class="flight-number">${html(column)}</strong>${count}</div>${time}</div>`;
+  return `<div class="schedule-flight-head" data-highlight-flight="${html(column)}"><div class="flight-heading-line"><strong class="flight-number">${html(column)}</strong>${count}</div>${time}</div>`;
 }
 
 // Decode the explicit service-date offset printed in the flight header. This

@@ -1,3 +1,15 @@
+# 2026-12-08 航班表头两秒高亮人员
+
+Owner要求排班表最上方航班位置停留两秒，高亮本航班人员，重复只算一次；追问后明确不要新增姓名名单，随后说明仅系统排班页、Excel不用效果，授权commit并push，调用unattended离席执行。按G01/G02先区分人员身份与岗位次数。依据离席委托代选浅黄底色，同步标识表内本航班相关姓名与现有人员栏；兼岗在表内各位置均可核对，人员栏只亮一个人，不影响其他航班。只改展示，不改硬规则，不触发架构skill。
+
+先扩充既有schedule-inspection实际Chrome专项，旧实现两秒后无高亮失败，.tmp/flight-highlight-red.log。schedule-layout复用实际矩阵task_id/安排memberId派生flightPersonnelIds，原人数从同一集合计数；workbench当前及正式使用各自安排，表头整格监听，两秒计时、移开/切换/重绘/失焦清理；两种布局共用。正式姓名增加只读标记，不新增编辑入口。CSS仅临时浅黄，Excel代码不改、打印清除。
+
+初版dev.py专项37.768秒通过。补充切页测试首次仍亮，调查发现测试用程序click但实体鼠标仍停在重建表头上，浏览器会重新进入；测试按真实移开补鼠标事件，未改产品延迟。最终dev.py实际鼠标专项44.783秒通过：不足两秒、快速离开、换航班、仅相关任务、两种布局及1440/390宽、最新人员/清空撤销、切页重开、归档自身三人与当前四人区分、查看前后完整备份一致。悬停前后实际导出xlsx的xl目录各XML一致，验证内容及样式保持；截图已审视。证据.tmp/flight-highlight-final-dev3.log及.tmp/cloud-browser-*内schedule-flight-highlight*.png、before-flight-hover.xlsx/during-flight-hover.xlsx。
+
+完整前端197项17.429秒、TypeScript及完整云页面流程72.739秒通过。补充身份断言覆盖共享任务、兼岗、空航班和当前替代安排，最终布局9项通过。静态完整流程230.574秒通过；browser/cloud构建完成。公开候选11份本任务文件沿原独立公开历史同步，保留远端兼容及原回执，程序/测试与本地一致，实际构建Chrome专项142.896秒通过，产物包含最终清理事件；差异、无BOM及敏感模式检查通过。推送最终结论继续写plan，不将隔离模拟云当作Owner现场。原资料、服务、Excel和旧程序未修改；Owner现场视觉、真实云账号及另一实体设备未验。更新前先保存云资料再刷新dev.py，无需重启Python。
+
+---
+
 # 星期模板及班表检查改进同步（2026-12-07，推送验证中）
 
 提交推送收口（2026-12-07）：本地功能eda51a7及测试修正0b5194a已提交；独立公开历史最终程序/测试提交3a21d161b7aa20412bebda0d83416f3ed3f01dcf正常快进origin/main，远端回读一致。GitHub Actions [47852989172](https://github.com/krc6666/gate-schedule/actions/runs/47852989172)整体success，build全部33步通过，含所有新增专项、完整云/静态页面、browser/cloud构建与成品上传；deploy skipped，未发布公网。后续本次仅补文档回执，不改变已验程序/测试，文档提交以Git记录为准。

@@ -106,6 +106,9 @@
 .wb-matrix .schedule-flight-head{display:grid;gap:2px;padding:4px;text-align:center}.wb-matrix .flight-number{color:var(--primary);font-size:15px}.wb-matrix .flight-time{color:#4c5661;font-size:12px;font-weight:400;white-space:nowrap}
 .wb-matrix .flight-heading-line{display:flex;align-items:baseline;justify-content:center;gap:8px;flex-wrap:wrap}
 .wb-matrix .flight-personnel-count{font-size:12px;font-weight:400;color:#4c5661;white-space:nowrap}
+.schedule-sheet .schedule-name.flight-person-highlight,.schedule-palette .palette-person.flight-person-highlight{background:#fff0a6;box-shadow:inset 0 0 0 2px #be8a16;color:#463300;border-radius:4px}
+.schedule-sheet .flight-highlight-active{background:#fff0a6;border-radius:4px}
+@media print{.schedule-sheet .flight-person-highlight,.schedule-sheet .flight-highlight-active{background:transparent!important;box-shadow:none!important;color:inherit!important}}
 .schedule-sheet .wb-matrix td[data-work-time]::after{content:attr(data-work-time);position:absolute;z-index:25;bottom:calc(100% + 4px);left:50%;transform:translateX(-50%);padding:6px 10px;border:1px solid #d5d9df;border-radius:4px;background:#fff;color:#20242a;box-shadow:0 2px 8px #26314026;font-size:13px;font-weight:400;line-height:1.5;white-space:pre;pointer-events:none;visibility:hidden;opacity:0}
 @media (hover:hover){.schedule-sheet .wb-matrix td[data-work-time]:hover::after{visibility:visible;opacity:1;transition:visibility 0s linear 3s,opacity .1s linear 3s}}
 @media print{.schedule-sheet .wb-matrix td[data-work-time]::after{display:none}}

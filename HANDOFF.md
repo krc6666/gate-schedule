@@ -1,3 +1,11 @@
+# 当前修改：航班表头两秒高亮人员（2026-12-08）
+
+Owner确认只高亮、不加姓名名单，导出保持原样；授权完成后commit并push，按unattended离席执行。两种布局当前/正式消费schedule-layout统一身份集合；仅本航班实际姓名及现有人员栏浅黄高亮，兼岗按ID去重。移开、切换及重绘清理计时，不新增配置或业务规则，不触发架构skill。
+
+交付仍dev.py页面，先保存云资料再刷新，无需重启Python；不改真实云或旧程序。验证、未验范围及提交推送回执以plan/history本任务为准；仅授权push，不发布公网。
+
+---
+
 # 星期模板及班表检查改进同步（2026-12-07，推送验证中）
 
 提交推送收口（2026-12-07）：本地功能eda51a7及测试修正0b5194a已提交；独立公开历史最终程序/测试提交3a21d161b7aa20412bebda0d83416f3ed3f01dcf正常快进origin/main，远端回读一致。GitHub Actions [47852989172](https://github.com/krc6666/gate-schedule/actions/runs/47852989172)整体success，build全部33步通过，含所有新增专项、完整云/静态页面、browser/cloud构建与成品上传；deploy skipped，未发布公网。后续本次仅补文档回执，不改变已验程序/测试，文档提交以Git记录为准。

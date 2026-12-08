@@ -12,7 +12,7 @@ import {revealRule} from './rule-scope-view';
 import "./workbench.css";
 import { runSchedule } from "./schedule-run";
 import { supportModeSetting } from './support-mode';
-import { flightGrid, flightHeader, sharedBaggageGroups, flightPersonnelCounts, cellWorkTime } from "./schedule-layout";
+import { flightGrid, flightHeader, sharedBaggageGroups, flightPersonnelCounts, cellWorkTime, bindFlightHighlight } from "./schedule-layout";
 import { bindTemplateConfig, templateForm, flightLibraryHtml } from "./template-config";
 import {crossGroupCopyBody, bindCrossGroupCopy, type CrossGroupCopy, type RoleCopySource} from './cross-group-role-copy';
 import { bindWorkRules } from "./work-rules";
@@ -53,6 +53,7 @@ const dutySelection = { month: "" };
 let disposeDutyStatistics = () => {};
 let disposeDutySummary = () => {};
 let disposePreparationDuty = () => {};
+let disposeFlightHighlight = () => {};
 let rulesQuery = "";
 const edits = new WorkbenchEdits({
   context: () => ({ state, plan: plan() }),
@@ -326,6 +327,7 @@ function render(): void {
   disposeDutyStatistics();
   disposeDutySummary();
   disposePreparationDuty();
+  disposeFlightHighlight();
   const openDetails = new Map(previousSection === section ? [...root.querySelectorAll<HTMLDetailsElement>(".view-root details")].map((d,i) => [d.id || String(i), d.open] as const) : []);
   previousSection = section;
   const p = plan();
@@ -1026,12 +1028,14 @@ function scheduleHtml(p: Plan | null): string {
     const hasConflict = cellIssues.some(issue => needsRedWarning(issue, schedule));
     if (viewingFormal) {
       const pending = cell && p.formalCellDrafts?.[cell.id];
-      const text = pending ? `${pending}（待完善）` : segments.map(segment => {
+      const text = pending ? html(`${pending}（待完善）`) : segments.map(segment => {
         const task = schedule.tasks.find(t=>t.id===segment.task_id);
-        return segment ? [...segment.members,...Array(Math.max(0,(segment.automatic_enabled === false ? 0 : task?.requiredCount ?? 0)-segment.members.length)).fill("待安排")].join(" / ") : "";
-      }).filter(Boolean).join(" / ") || (segments.length ? "" : cell?.rawValue ? `${cell.rawValue}（待配置）` : cell && (cell.requiredCountOverride ?? p.day.roleConfigs.find(r=>r.roleName===role)?.requiredCount) !== 0 ? "待配置" : "");
-      const display = [text, ...(cell ? notes?.[cell.id] ?? [] : [])].filter(Boolean).join(' / ');
-      return `<td ${span} ${timeAttribute} class="${hasConflict ? "schedule-cell-conflict" : hasVacancy ? "schedule-cell-vacancy" : ""}" title="${html(cellIssues.map(i=>i.message).join("；"))}">${html(display)}${hasIssue ? '<span class="archive-cell-warning" aria-label="归档问题"> !</span>' : ""}</td>`;
+        const members = schedule.assignments.filter(a => a.taskId === segment.task_id);
+        const names = members.map(a => `<span class="schedule-name" data-flight-member="${html(a.memberId)}" data-task-ids="${html(JSON.stringify([segment.task_id]))}">${html(schedule.members.find(m => m.id === a.memberId)?.name ?? a.memberId)}</span>`);
+        return [...names,...Array(Math.max(0,(segment.automatic_enabled === false ? 0 : task?.requiredCount ?? 0)-members.length)).fill("待安排")].join(" / ");
+      }).filter(Boolean).join(" / ") || html(segments.length ? "" : cell?.rawValue ? `${cell.rawValue}（待配置）` : cell && (cell.requiredCountOverride ?? p.day.roleConfigs.find(r=>r.roleName===role)?.requiredCount) !== 0 ? "待配置" : "");
+      const display = [text, ...(cell ? notes?.[cell.id] ?? [] : []).map(html)].filter(Boolean).join(' / ');
+      return `<td ${span} ${timeAttribute} class="${hasConflict ? "schedule-cell-conflict" : hasVacancy ? "schedule-cell-vacancy" : ""}" title="${html(cellIssues.map(i=>i.message).join("；"))}">${display}${hasIssue ? '<span class="archive-cell-warning" aria-label="归档问题"> !</span>' : ""}</td>`;
     }
     const grouped: { ids: string[]; members: string[]; key: string; count: number }[] = [];
     for (const s of segments) {
@@ -1041,7 +1045,7 @@ function scheduleHtml(p: Plan | null): string {
       const last = grouped.at(-1);
       if (last?.key === key) last.ids.push(task.id); else grouped.push({ ids: [task.id], members, key, count: s.automatic_enabled === false ? 0 : task.requiredCount });
     }
-    const nameChip = (id: string, name: string, ids: string[], pendingCell?: string) => `<span class="schedule-name" contenteditable="false" draggable="${!edits.dayDirty}" data-drag-member="${html(id)}" data-task-ids="${html(JSON.stringify(ids))}" ${pendingCell ? `data-drag-cell="${html(pendingCell)}"` : ""} data-drop-member="${html(id)}"><span class="schedule-drag-handle" data-drag-handle role="button" tabindex="0" aria-label="拖动 ${html(name)}" title="按住拖动到另一岗位；拖到姓名上交换"><svg viewBox="0 0 12 18" width="10" height="15" aria-hidden="true"><path d="M3 3h1m4 0h1M3 9h1m4 0h1M3 15h1m4 0h1" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span>${html(name)}</span>`;
+    const nameChip = (id: string, name: string, ids: string[], pendingCell?: string) => `<span class="schedule-name" contenteditable="false" draggable="${!edits.dayDirty}" data-drag-member="${html(id)}" data-flight-member="${html(id)}" data-task-ids="${html(JSON.stringify(ids))}" ${pendingCell ? `data-drag-cell="${html(pendingCell)}"` : ""} data-drop-member="${html(id)}"><span class="schedule-drag-handle" data-drag-handle role="button" tabindex="0" aria-label="拖动 ${html(name)}" title="按住拖动到另一岗位；拖到姓名上交换"><svg viewBox="0 0 12 18" width="10" height="15" aria-hidden="true"><path d="M3 3h1m4 0h1M3 9h1m4 0h1M3 15h1m4 0h1" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span>${html(name)}</span>`;
     const contents = grouped.map(group => Array.from({ length: Math.max(group.count, group.members.length) }, (_, i) => {
       const id = group.members[i];
       const name = schedule.members.find(m => m.id === id)?.name ?? id;
@@ -1229,6 +1233,9 @@ function bindScheduleEditing(): void {
 }
 
 function bindSchedule(): void {
+  const p = plan();
+  const schedule = viewingFormal ? p?.formalSchedule : p?.schedule;
+  if (p && schedule) disposeFlightHighlight = bindFlightHighlight(root, schedule, viewingFormal ? schedule.assignments : p.draft);
   root.querySelector<HTMLInputElement>('#schedule-support-mode')?.addEventListener('change', async event => {
     const enabled = (event.target as HTMLInputElement).checked;
     if (await flushCells()) await run('set-support-mode', { enabled });
