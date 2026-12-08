@@ -61,11 +61,26 @@ export async function scheduleInspectionAcceptance({state,command,evaluate,reloa
     await call('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
   };
   const leaveFlight=()=>call('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});
+  // G02/G04、R03、V04：直接检查表内位置，不能以侧栏人数去重替代表内去重。
+  const assertFirstOccurrences=async expected=>{
+    const positions=await evaluate(`(()=>{
+      const header=document.querySelector('.schedule-sheet .flight-highlight-active');
+      const tasks=new Set(JSON.parse(header.dataset.highlightTasks));
+      const seen=new Set();
+      return [...document.querySelectorAll('.schedule-sheet [data-flight-member]')].filter(e=>JSON.parse(e.dataset.taskIds).some(id=>tasks.has(id))).map(e=>{
+        const first=!seen.has(e.dataset.flightMember);seen.add(e.dataset.flightMember);
+        return {name:e.textContent.replace('⠿','').trim(),first,highlight:e.classList.contains('flight-person-highlight')};
+      });
+    })()`);
+    assert.deepEqual(positions.filter(p=>p.highlight).map(p=>p.name).sort(),[...expected].sort(),'表内每个人只高亮一次，兼岗重复不得多亮');
+    assert.ok(positions.every(p=>p.highlight===p.first),'按表内从上到下的首次出现高亮，后续重复不亮');
+  };
   await hoverFlight('CX937');await pause(800);await leaveFlight();await pause(1400);
   assert.deepEqual(await highlighted(),[],'提前移开不延迟误亮');
   await hoverFlight('CX937');await pause(1600);
   assert.deepEqual(await highlighted(),[],'不足两秒不高亮');
   await until(async()=>JSON.stringify(await highlighted())===JSON.stringify(['丙','乙','甲'].sort()),'两秒后仅高亮本航班三名人员，兼岗在人员栏只亮一次');
+  await assertFirstOccurrences(['甲','乙','丙']);
   assert.equal(await evaluate("[...document.querySelectorAll('.schedule-sheet .flight-person-highlight')].every(e=>JSON.parse(e.dataset.taskIds).some(id=>JSON.parse(document.querySelector('.schedule-sheet .flight-highlight-active').dataset.highlightTasks).includes(id)))"),true,'其他航班姓名不高亮');
   assert.ok(await evaluate("[...document.querySelectorAll('.schedule-sheet .schedule-name.flight-person-highlight')].every(e=>getComputedStyle(e).backgroundColor!=='rgba(0, 0, 0, 0)')"),'高亮具有可见底色');
   await writeFile(join(directory,'schedule-flight-highlight.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
@@ -73,6 +88,7 @@ export async function scheduleInspectionAcceptance({state,command,evaluate,reloa
   execFileSync(process.env.GATE_TEST_PYTHON??'python',['-c',"from zipfile import ZipFile;import sys; a,b=map(ZipFile,sys.argv[1:]); names=[n for n in a.namelist() if n.startswith('xl/')]; assert names; assert all(a.read(n)==b.read(n) for n in names), '悬停改变了Excel内容或格式'",beforeExport,afterExport]);
   await hoverFlight('TR121');assert.deepEqual(await highlighted(),[],'换航班先取消原高亮');
   await until(async()=>JSON.stringify(await highlighted())===JSON.stringify(['丁','己','戊'].sort()),'切换航班重新等待两秒');
+  await assertFirstOccurrences(['丁','己','戊']);
   await leaveFlight();assert.deepEqual(await highlighted(),[],'离开立即取消');
   assert.deepEqual(await evaluate("fetch('/api/groups/A/workspace/backup').then(r=>r.json())"),snapshot,'查看人数/悬停不修改资料');
   for(const width of [1440,390]){
@@ -81,6 +97,7 @@ export async function scheduleInspectionAcceptance({state,command,evaluate,reloa
       await assertCounts(['3人','3人','3人','3人']);
       await hoverFlight('TR121');
       await until(async()=> (await highlighted()).length===3,'宽窄屏与两种布局均高亮');
+      await assertFirstOccurrences(['丁','己','戊']);
       await leaveFlight();
       assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),true,'窄屏页面无横溢');
       await evaluate("document.querySelector('.schedule-sheet').scrollIntoView({block:'center'})");
@@ -98,6 +115,7 @@ export async function scheduleInspectionAcceptance({state,command,evaluate,reloa
   await assertCounts(['3人','3人','3人','4人']);
   await hoverFlight('TR121');
   await until(async()=>JSON.stringify(await highlighted())===JSON.stringify(['丁','己','庚','戊'].sort()),'编辑后高亮采用最新四人');
+  await assertFirstOccurrences(['丁','己','庚','戊']);
   await leaveFlight();
   await hoverFlight('TR121');await click('[data-view=config]');await leaveFlight();await click('[data-view=schedule]');await pause(2200);
   assert.deepEqual(await highlighted(),[],'切页取消尚未到时的高亮');
@@ -114,6 +132,7 @@ export async function scheduleInspectionAcceptance({state,command,evaluate,reloa
   await hoverFlight('TR121');
   const formalPeople=()=>evaluate("[...new Set([...document.querySelectorAll('.schedule-sheet .schedule-name.flight-person-highlight')].map(e=>e.textContent))].sort()");
   await until(async()=>JSON.stringify(await formalPeople())===JSON.stringify(['丁','己','戊'].sort()),'归档按自身三人高亮，不使用当前编辑四人');
+  await assertFirstOccurrences(['丁','己','戊']);
   await writeFile(join(directory,'schedule-flight-highlight-formal.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
   await leaveFlight();assert.deepEqual(await formalPeople(),[]);
   assert.deepEqual(await evaluate("fetch('/api/groups/A/workspace/backup').then(r=>r.json())"),beforeFormalHover,'归档查看高亮不写资料');

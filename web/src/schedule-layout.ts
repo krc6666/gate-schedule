@@ -30,11 +30,15 @@ export function bindFlightHighlight(root: HTMLElement, schedule: Schedule, assig
       clear();
       timer = setTimeout(() => {
         const ids = new Set(people[no] ?? []);
+        const seen = new Set<string>();
         header.classList.add('flight-highlight-active');
         root.querySelectorAll<HTMLElement>('.schedule-sheet [data-flight-member], [data-schedule-palette] [data-palette-member]').forEach(el => {
           const member = el.dataset.flightMember ?? el.dataset.paletteMember!;
-          const relevant = el.hasAttribute('data-palette-member') || (JSON.parse(el.dataset.taskIds!) as string[]).some(id => tasks.has(id));
-          el.classList.toggle('flight-person-highlight', ids.has(member) && relevant);
+          const palette = el.hasAttribute('data-palette-member');
+          const relevant = palette || (JSON.parse(el.dataset.taskIds!) as string[]).some(id => tasks.has(id));
+          const highlight = ids.has(member) && relevant && (palette || !seen.has(member));
+          el.classList.toggle('flight-person-highlight', highlight);
+          if (highlight && !palette) seen.add(member);
         });
       }, 2000);
     }, {signal: controller.signal});
